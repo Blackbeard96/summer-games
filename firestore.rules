@@ -78,10 +78,15 @@ service cloud.firestore {
         : null;
     }
 
+    // Roster enrollment OR matching students.classId (roster sync often lags behind the profile field).
     function isUserInLegacySessionClass(sessionData) {
-      return sessionData.classId != null &&
-        exists(/databases/$(database)/documents/classrooms/$(sessionData.classId)) &&
-        request.auth.uid in get(/databases/$(database)/documents/classrooms/$(sessionData.classId)).data.students;
+      return sessionData.classId != null && (
+        studentClassId() == sessionData.classId ||
+        (
+          exists(/databases/$(database)/documents/classrooms/$(sessionData.classId)) &&
+          request.auth.uid in get(/databases/$(database)/documents/classrooms/$(sessionData.classId)).data.students
+        )
+      );
     }
 
     /** Enrollment check for a single classroom id (mirrors classroomQueries discovery). */
@@ -1774,11 +1779,14 @@ service cloud.firestore {
     match /productivityStats/{userId} {
       allow read: if request.auth != null && (
         request.auth.uid == userId ||
-        isAssessmentDashboardStaff()
+        isAssessmentDashboardStaff() ||
+        isLiveEventStaff()
       );
+      // Live Event hosts update Profile workStats when Class Flow work is approved / sprints complete.
       allow create, update: if request.auth != null && (
         request.auth.uid == userId ||
-        isProductivityAdmin()
+        isProductivityAdmin() ||
+        isLiveEventStaff()
       );
       allow delete: if isProductivityAdmin();
     }
@@ -1799,11 +1807,14 @@ service cloud.firestore {
       allow read: if request.auth != null && (
         isAssessmentDashboardStaff() ||
         isProductivityAdmin() ||
+        isLiveEventStaff() ||
+        resource == null ||
         resource.data.playerId == request.auth.uid
       );
       allow create: if request.auth != null && (
         request.resource.data.playerId == request.auth.uid ||
-        isProductivityAdmin()
+        isProductivityAdmin() ||
+        isLiveEventStaff()
       );
       allow delete: if isProductivityAdmin();
     }

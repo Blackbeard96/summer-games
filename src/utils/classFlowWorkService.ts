@@ -716,6 +716,10 @@ export async function recordWorkForPlayer(input: RecordWorkForPlayerInput): Prom
         history: [entry],
       });
     });
+    void syncApprovedClassFlowWorkToProfileAndBoard(
+      sessionId,
+      submissionDocId(sprintId, assignmentId, uid)
+    ).catch((e) => console.warn('[classFlow] post-record work sync failed', e));
     return { ok: true };
   } catch (e) {
     return fail(e);
@@ -772,9 +776,67 @@ export async function reviewSubmission(
       }
       tx.update(ref, { ...patch, reviewedBy: reviewerUid, reviewedAt: now });
     });
+    if (action.kind === 'approve') {
+      void syncApprovedClassFlowWorkToProfileAndBoard(sessionId, submissionId).catch((e) =>
+        console.warn('[classFlow] post-approve work sync failed', e)
+      );
+    }
     return { ok: true };
   } catch (e) {
     return fail(e);
+  }
+}
+
+/** After Class Flow approval: bump Profile workStats once and complete auto_live_event Work Board items. */
+async function syncApprovedClassFlowWorkToProfileAndBoard(
+  sessionId: string,
+  submissionId: string
+): Promise<void> {
+  const snap = await getDoc(subDoc(sessionId, 'cfSubmissions', submissionId));
+  if (!snap.exists()) return;
+  const s = parseSubmission(snap.id, snap.data());
+  if (s.status !== 'approved') return;
+
+  const roomSnap = await getDoc(room(sessionId));
+  const roomData = roomSnap.exists() ? roomSnap.data() : {};
+  const classId =
+    (typeof roomData.classId === 'string' && roomData.classId) ||
+    (Array.isArray(roomData.classIds) ? String(roomData.classIds[0] || '') : '') ||
+    '';
+  const mode = typeof roomData.liveEventMode === 'string' ? roomData.liveEventMode : 'class_flow';
+  const neutral = roomData.neutralFlowEnergyType as string | undefined;
+
+  try {
+    const { getEnergyTypeForLiveEvent } = await import('../constants/energyTypes');
+    const { updatePlayerWorkStats } = await import('./workStatsTracking');
+    const energy = getEnergyTypeForLiveEvent(mode, neutral as any);
+    const points = Math.max(0, Number(s.approvedPoints) || 0);
+    await updatePlayerWorkStats({
+      userId: s.playerId,
+      energyType: energy,
+      completedIncrement: 1,
+      pointsEarnedIncrement: points,
+      classId: classId || undefined,
+      playerName: s.playerName,
+      source: 'live_event',
+      sourceId: `cf:${sessionId}:${submissionId}`,
+    });
+  } catch (e) {
+    console.warn('[classFlow] workStats on approve failed', e);
+  }
+
+  if (classId) {
+    try {
+      const { completeAutoLiveEventWorkForStudent } = await import('./workBoardService');
+      await completeAutoLiveEventWorkForStudent({
+        studentId: s.playerId,
+        classId,
+        sessionId,
+        sourceLabel: s.assignmentTitle || 'Class Flow work approved',
+      });
+    } catch (e) {
+      console.warn('[classFlow] Work Board auto-complete failed', e);
+    }
   }
 }
 

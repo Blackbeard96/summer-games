@@ -108,17 +108,20 @@ const InSessionNotification: React.FC = () => {
             });
           }
 
-          sessionDocs = await getLiveSessionSnapshotsForClassIds(userClassroomsCache, ['active', 'live']);
+          sessionDocs = await getLiveSessionSnapshotsForClassIds(userClassroomsCache, ['active', 'live'], userId);
 
           if (DEBUG_SESSION) {
             debug.log('InSessionNotification', '📊 Session discovery results', {
               totalSessions: sessionDocs.length,
-              sessions: sessionDocs.map((d) => ({
-                id: d.id,
-                classId: d.data().classId,
-                status: d.data().status,
-                playersCount: d.data().players?.length || 0,
-              })),
+              sessions: sessionDocs.map((d) => {
+                const data = d.data() || {};
+                return {
+                  id: d.id,
+                  classId: data.classId,
+                  status: data.status,
+                  playersCount: data.players?.length || 0,
+                };
+              }),
             });
           }
         } catch (queryError) {

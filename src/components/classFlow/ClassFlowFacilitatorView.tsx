@@ -191,6 +191,18 @@ const ClassFlowFacilitatorView: React.FC<Props> = (props) => {
                 return { assignment: a, detail: `${subs.length} submitted · ${approvedN} approved` };
               })}
               roster={roster}
+              facilitatorReview={
+                review
+                  ? {
+                      sessionId,
+                      actorUid: actor.uid,
+                      support: data.support,
+                      rewardedUids: sprint.rewardsGrantedUids || [],
+                      actions: review,
+                      notify,
+                    }
+                  : null
+              }
             />
           ) : (
             <div className="cf-empty">No sprint running.</div>

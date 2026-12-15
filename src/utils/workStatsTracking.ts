@@ -8,8 +8,12 @@ import {
   addDoc,
   collection,
   doc,
+  getDocs,
+  limit,
+  query,
   runTransaction,
   serverTimestamp,
+  where,
   type Timestamp as FsTimestamp,
 } from 'firebase/firestore';
 import {
@@ -130,6 +134,18 @@ export async function updatePlayerWorkStats(params: UpdatePlayerWorkStatsParams)
     pointsEarnedIncrement <= 0
   ) {
     return;
+  }
+
+  // Idempotent when the caller passes a stable sourceId (e.g. Class Flow submission approve).
+  if (sourceId) {
+    try {
+      const prior = await getDocs(
+        query(collection(db, 'workStatsActivityLogs'), where('sourceId', '==', sourceId), limit(1))
+      );
+      if (!prior.empty) return;
+    } catch (e) {
+      console.warn('[workStatsTracking] idempotency check failed; continuing', e);
+    }
   }
 
   const statsRef = doc(db, 'productivityStats', userId);

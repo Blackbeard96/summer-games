@@ -6,9 +6,12 @@ import {
   getQuestions,
   createAttempt,
   updateTrainingStats,
+  getUserAttempts,
   isTrainingQuizVisibleToStudentClasses,
   isTrainingQuizAcceptingSoloCompletions,
   isTrainingQuizArchived,
+  getTrainingQuizMaxAttempts,
+  hasReachedTrainingQuizAttemptLimit,
 } from '../utils/trainingGroundsService';
 import { getClassesByStudent } from '../utils/assessmentGoalsFirestore';
 import { calculateQuizRewards, grantQuizRewards } from '../utils/trainingGroundsRewards';
@@ -83,6 +86,15 @@ const QuizPlayer: React.FC = () => {
           if (!isTrainingQuizAcceptingSoloCompletions(quiz)) {
             alert(
               'This CFU is temporarily closed for completions. You can still see it on Training Grounds, but your teacher needs to turn completions back on before you can take it.'
+            );
+            navigate(returnMission || '/training-grounds');
+            return;
+          }
+          const priorAttempts = await getUserAttempts(currentUser.uid, quizSetId);
+          if (hasReachedTrainingQuizAttemptLimit(quiz, priorAttempts)) {
+            const max = getTrainingQuizMaxAttempts(quiz);
+            alert(
+              `You’ve used all ${max} allowed attempt${max === 1 ? '' : 's'} for this quiz.`
             );
             navigate(returnMission || '/training-grounds');
             return;
@@ -232,6 +244,16 @@ const QuizPlayer: React.FC = () => {
     if (!currentUser || !quizSetId || !quizSet) return;
     
     try {
+      if (!isAdmin) {
+        const priorAttempts = await getUserAttempts(currentUser.uid, quizSetId);
+        if (hasReachedTrainingQuizAttemptLimit(quizSet, priorAttempts)) {
+          const max = getTrainingQuizMaxAttempts(quizSet);
+          alert(`You’ve used all ${max} allowed attempt${max === 1 ? '' : 's'} for this quiz.`);
+          navigate(returnMission || '/training-grounds');
+          return;
+        }
+      }
+
       // Calculate rewards
       const rewardResult = calculateQuizRewards(questions, answers);
       

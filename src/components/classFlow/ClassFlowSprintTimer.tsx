@@ -5,6 +5,9 @@ import type { CfSprintAssignment } from '../../types/classFlowWork';
 import { formatClock, sprintPhase, sprintRemainingMs, sprintTasks, submissionsOpen } from '../../utils/classFlowConfig';
 import { sprintTimerInput } from '../../utils/liveEventSprintService';
 import { rosterReviewState, type CfRosterStatusRow } from '../../utils/classFlowAnalytics';
+import type { CfSupportRequest } from '../../utils/classFlowWorkService';
+import type { CfToastInput } from './classFlowPanelTypes';
+import SprintSubmissionsCard, { type SprintReviewActions } from './facilitator/SprintSubmissionsCard';
 
 function rosterChip(r: CfRosterStatusRow): { label: string; cls: string } {
   if (rosterReviewState(r) === 'pending') return { label: '📝 Awaiting review', cls: 'cf-status-awaiting_approval' };
@@ -15,42 +18,129 @@ function rosterChip(r: CfRosterStatusRow): { label: string; cls: string } {
   return { label: `${r.submitted}/${r.total} submitted`, cls: 'cf-status-in_progress' };
 }
 
-const RosterColumn: React.FC<{ title: string; rows: CfRosterStatusRow[]; viewerUid?: string; tone: 'todo' | 'done' }> = ({
-  title,
-  rows,
-  viewerUid,
-  tone,
-}) => (
-  <div className={`cf-roster-col cf-roster-col--${tone}`}>
-    <div className="cf-stat-label" style={{ marginBottom: 6 }}>
-      {title} ({rows.length})
+/** Host review controls shown in Expanded / Full screen view (same actions as the normal Sprint panel). */
+export interface CfTimerFacilitatorReview {
+  sessionId: string;
+  actorUid: string;
+  support: CfSupportRequest[];
+  rewardedUids: string[];
+  actions: SprintReviewActions;
+  notify: (n: CfToastInput) => void;
+}
+
+const RosterColumn: React.FC<{
+  title: string;
+  rows: CfRosterStatusRow[];
+  viewerUid?: string;
+  tone: 'todo' | 'done';
+  reviewActions?: SprintReviewActions | null;
+  onNotify?: (n: CfToastInput) => void;
+}> = ({ title, rows, viewerUid, tone, reviewActions, onNotify }) => {
+  const [busyUid, setBusyUid] = useState<string | null>(null);
+
+  const approve = async (r: CfRosterStatusRow) => {
+    if (!reviewActions) return;
+    setBusyUid(r.uid);
+    const res = await reviewActions.approvePlayer(r.uid);
+    setBusyUid(null);
+    if (!res.ok) onNotify?.({ title: 'Could not approve', body: res.error, tone: 'bad' });
+    else onNotify?.({ title: 'Approved', body: r.name, tone: 'good' });
+  };
+
+  const revise = async (r: CfRosterStatusRow) => {
+    if (!reviewActions) return;
+    const feedback = window.prompt(`What should ${r.name} fix before resubmitting?`);
+    if (feedback === null) return;
+    if (!feedback.trim()) {
+      onNotify?.({ title: 'Feedback needed', body: 'Add feedback so the player knows what to fix.', tone: 'warn' });
+      return;
+    }
+    setBusyUid(r.uid);
+    const res = await reviewActions.requestRevision(r.uid, feedback);
+    setBusyUid(null);
+    if (!res.ok) onNotify?.({ title: 'Could not request revision', body: res.error, tone: 'bad' });
+  };
+
+  const accept = async (r: CfRosterStatusRow) => {
+    if (!reviewActions) return;
+    const note = window.prompt(
+      `Accept ${r.name}'s work for this sprint? They get full credit even if offline.\n\nOptional note:`,
+      ''
+    );
+    if (note === null) return;
+    setBusyUid(r.uid);
+    const res = await reviewActions.acceptForPlayer(r.uid, r.name, note);
+    setBusyUid(null);
+    if (res.ok) onNotify?.({ title: 'Work accepted', body: r.name, tone: 'good' });
+    else onNotify?.({ title: 'Could not accept work', body: res.error, tone: 'bad' });
+  };
+
+  return (
+    <div className={`cf-roster-col cf-roster-col--${tone}`}>
+      <div className="cf-stat-label" style={{ marginBottom: 6 }}>
+        {title} ({rows.length})
+      </div>
+      {rows.length === 0 ? (
+        <div className="cf-sub">{tone === 'todo' ? 'Everyone has submitted.' : 'No submissions yet.'}</div>
+      ) : (
+        <ul className="cf-roster-list">
+          {rows.map((r) => {
+            const chip = rosterChip(r);
+            const state = rosterReviewState(r);
+            return (
+              <li
+                key={r.uid}
+                className={[r.uid === viewerUid ? 'cf-roster-me' : '', state === 'pending' ? 'cf-roster-pending' : '']
+                  .filter(Boolean)
+                  .join(' ') || undefined}
+              >
+                <span className="cf-roster-name">
+                  {r.name}
+                  {r.uid === viewerUid ? ' (you)' : ''}
+                  {!r.inSession && <span className="cf-sub"> · not in event</span>}
+                </span>
+                <span className="cf-roster-actions">
+                  {tone === 'done' || r.submitted > 0 ? <span className={`cf-badge ${chip.cls}`}>{chip.label}</span> : null}
+                  {reviewActions && state === 'pending' && (
+                    <>
+                      <button
+                        type="button"
+                        className="cf-btn cf-btn--green"
+                        disabled={busyUid === r.uid}
+                        onClick={() => void approve(r)}
+                      >
+                        ✓ Approve
+                      </button>
+                      <button
+                        type="button"
+                        className="cf-btn cf-btn--ghost"
+                        disabled={busyUid === r.uid}
+                        onClick={() => void revise(r)}
+                      >
+                        ↺ Revise
+                      </button>
+                    </>
+                  )}
+                  {reviewActions && (state === 'none' || state === 'revision') && (
+                    <button
+                      type="button"
+                      className="cf-btn cf-btn--ghost"
+                      disabled={busyUid === r.uid}
+                      title="Record this player's work as done and approve it"
+                      onClick={() => void accept(r)}
+                    >
+                      ✓ Accept
+                    </button>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
-    {rows.length === 0 ? (
-      <div className="cf-sub">{tone === 'todo' ? 'Everyone has submitted.' : 'No submissions yet.'}</div>
-    ) : (
-      <ul className="cf-roster-list">
-        {rows.map((r) => {
-          const chip = rosterChip(r);
-          return (
-            <li
-              key={r.uid}
-              className={[r.uid === viewerUid ? 'cf-roster-me' : '', rosterReviewState(r) === 'pending' ? 'cf-roster-pending' : '']
-                .filter(Boolean)
-                .join(' ') || undefined}
-            >
-              <span className="cf-roster-name">
-                {r.name}
-                {r.uid === viewerUid ? ' (you)' : ''}
-                {!r.inSession && <span className="cf-sub"> · not in event</span>}
-              </span>
-              {tone === 'done' || r.submitted > 0 ? <span className={`cf-badge ${chip.cls}`}>{chip.label}</span> : null}
-            </li>
-          );
-        })}
-      </ul>
-    )}
-  </div>
-);
+  );
+};
 
 /** One row of the work list shown in the full-screen timer. */
 export interface CfTimerItem {
@@ -77,6 +167,8 @@ interface Props {
   roster?: CfRosterStatusRow[] | null;
   /** Highlight the viewer in the roster. */
   viewerUid?: string;
+  /** Host: approve / revise / accept from Expanded View (and quick actions on roster rows). */
+  facilitatorReview?: CfTimerFacilitatorReview | null;
   /** Controlled full-screen state (optional). */
   fullScreen?: boolean;
   onFullScreenChange?: (open: boolean) => void;
@@ -101,6 +193,7 @@ const ClassFlowSprintTimer: React.FC<Props> = ({
   items,
   roster,
   viewerUid,
+  facilitatorReview,
   fullScreen,
   onFullScreenChange,
 }) => {
@@ -248,9 +341,37 @@ const ClassFlowSprintTimer: React.FC<Props> = ({
                 <span style={{ width: `${(doneRows.length / roster.length) * 100}%` }} />
               </div>
               <div className="cf-roster-cols">
-                <RosterColumn title="Not submitted yet" rows={todoRows} viewerUid={viewerUid} tone="todo" />
-                <RosterColumn title="Submitted" rows={doneRows} viewerUid={viewerUid} tone="done" />
+                <RosterColumn
+                  title="Not submitted yet"
+                  rows={todoRows}
+                  viewerUid={viewerUid}
+                  tone="todo"
+                  reviewActions={facilitatorReview?.actions}
+                  onNotify={facilitatorReview?.notify}
+                />
+                <RosterColumn
+                  title="Submitted"
+                  rows={doneRows}
+                  viewerUid={viewerUid}
+                  tone="done"
+                  reviewActions={facilitatorReview?.actions}
+                  onNotify={facilitatorReview?.notify}
+                />
               </div>
+            </div>
+          )}
+
+          {facilitatorReview && roster && roster.length > 0 && (
+            <div className="cf-fullscreen-review">
+              <SprintSubmissionsCard
+                sessionId={facilitatorReview.sessionId}
+                actorUid={facilitatorReview.actorUid}
+                rows={roster}
+                support={facilitatorReview.support}
+                rewardedUids={facilitatorReview.rewardedUids}
+                actions={facilitatorReview.actions}
+                notify={facilitatorReview.notify}
+              />
             </div>
           )}
           </div>

@@ -4,7 +4,10 @@ import { useAuth } from '../context/AuthContext';
 import {
   getPublishedQuizSets,
   getLastAttempt,
+  getUserAttempts,
   isTrainingQuizAcceptingSoloCompletions,
+  getTrainingQuizMaxAttempts,
+  countCompletedSoloAttempts,
 } from '../utils/trainingGroundsService';
 import { TrainingQuizSet, TrainingAttempt } from '../types/trainingGrounds';
 import { getClassesByStudent } from '../utils/assessmentGoalsFirestore';
@@ -24,6 +27,7 @@ const TrainingGrounds: React.FC = () => {
   const [quizSets, setQuizSets] = useState<TrainingQuizSet[]>([]);
   const [loading, setLoading] = useState(true);
   const [lastAttempts, setLastAttempts] = useState<Record<string, TrainingAttempt>>({});
+  const [soloAttemptCounts, setSoloAttemptCounts] = useState<Record<string, number>>({});
   const [enrolledClassIds, setEnrolledClassIds] = useState<string[]>([]);
 
   useEffect(() => {
@@ -44,15 +48,19 @@ const TrainingGrounds: React.FC = () => {
           : await getPublishedQuizSets(classIds);
         setQuizSets(published);
         
-        // Load last attempt for each quiz set
+        // Load last attempt + solo attempt counts for each quiz set
         const attempts: Record<string, TrainingAttempt> = {};
+        const counts: Record<string, number> = {};
         for (const quizSet of published) {
+          const userAttempts = await getUserAttempts(currentUser.uid, quizSet.id);
+          counts[quizSet.id] = countCompletedSoloAttempts(userAttempts);
           const lastAttempt = await getLastAttempt(currentUser.uid, quizSet.id);
           if (lastAttempt) {
             attempts[quizSet.id] = lastAttempt;
           }
         }
         setLastAttempts(attempts);
+        setSoloAttemptCounts(counts);
       } catch (error) {
         console.error('Error loading quiz sets:', error);
       } finally {
@@ -70,7 +78,20 @@ const TrainingGrounds: React.FC = () => {
     navigate(`/training-grounds/quiz/${quizSetId}${suffix}`);
   };
 
-  const canSubmitQuiz = (quiz: TrainingQuizSet) => isTrainingQuizAcceptingSoloCompletions(quiz);
+  const canSubmitQuiz = (quiz: TrainingQuizSet) => {
+    if (!isTrainingQuizAcceptingSoloCompletions(quiz)) return false;
+    if (isAdmin) return true;
+    const max = getTrainingQuizMaxAttempts(quiz);
+    if (max == null) return true;
+    return (soloAttemptCounts[quiz.id] || 0) < max;
+  };
+
+  const attemptLimitReached = (quiz: TrainingQuizSet) => {
+    if (isAdmin) return false;
+    const max = getTrainingQuizMaxAttempts(quiz);
+    if (max == null) return false;
+    return (soloAttemptCounts[quiz.id] || 0) >= max;
+  };
 
   if (loading) {
     return (
@@ -123,6 +144,9 @@ const TrainingGrounds: React.FC = () => {
               const lastAttempt = lastAttempts[quizSet.id];
               const estimatedMinutes = Math.ceil(quizSet.questionCount * 0.5);
               const openForCompletions = canSubmitQuiz(quizSet);
+              const limitHit = attemptLimitReached(quizSet);
+              const maxAttempts = getTrainingQuizMaxAttempts(quizSet);
+              const usedAttempts = soloAttemptCounts[quizSet.id] || 0;
               const scoreClass =
                 lastAttempt == null
                   ? ''
@@ -159,12 +183,23 @@ const TrainingGrounds: React.FC = () => {
                   <div className="mst-quiz-card-meta">
                     <span>{quizSet.questionCount} questions</span>
                     <span>~{estimatedMinutes} min</span>
+                    {maxAttempts != null && (
+                      <span>
+                        {usedAttempts}/{maxAttempts} attempt{maxAttempts === 1 ? '' : 's'}
+                      </span>
+                    )}
                   </div>
 
-                  {!openForCompletions && (
+                  {!isTrainingQuizAcceptingSoloCompletions(quizSet) && (
                     <p className="mst-quiz-warn">
                       This CFU is visible but <strong>temporarily closed</strong> for completions.
                       Check back when your teacher reopens it.
+                    </p>
+                  )}
+                  {limitHit && (
+                    <p className="mst-quiz-warn">
+                      You’ve used all <strong>{maxAttempts}</strong> allowed attempt
+                      {maxAttempts === 1 ? '' : 's'} for this quiz.
                     </p>
                   )}
 
@@ -219,11 +254,13 @@ const TrainingGrounds: React.FC = () => {
                       if (openForCompletions) handleStartQuiz(quizSet.id);
                     }}
                   >
-                    {!openForCompletions
-                      ? 'Not accepting completions'
-                      : lastAttempt
-                        ? 'Retry Quiz'
-                        : 'Start Quiz'}
+                    {limitHit
+                      ? 'Attempt limit reached'
+                      : !isTrainingQuizAcceptingSoloCompletions(quizSet)
+                        ? 'Not accepting completions'
+                        : lastAttempt
+                          ? 'Retry Quiz'
+                          : 'Start Quiz'}
                   </button>
                 </div>
               );

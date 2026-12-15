@@ -185,10 +185,10 @@ export interface SessionSummary {
   classNames?: Record<string, string>;
 }
 
-/** Work done inside the Live Event itself (exam submissions, live quizzes). */
+/** Work done inside the Live Event itself (Class Flow, exams, live quizzes). */
 export interface LiveEventActivityWork {
   id: string;
-  kind: 'exam' | 'quiz';
+  kind: 'class_flow' | 'exam' | 'quiz';
   title: string;
   completedPlayerIds: string[];
 }

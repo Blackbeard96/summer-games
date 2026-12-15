@@ -87,6 +87,33 @@ export function isTrainingQuizAcceptingSoloCompletions(quiz: TrainingQuizSet): b
   return quiz.playerCompletionsEnabled !== false;
 }
 
+/**
+ * Max completed solo attempts allowed for this CFU.
+ * Returns null when unlimited (missing / null / ≤0).
+ */
+export function getTrainingQuizMaxAttempts(quiz: TrainingQuizSet): number | null {
+  const n = Number(quiz.maxAttempts);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.floor(n);
+}
+
+/** Completed solo Training Grounds attempts (Live Event syncs excluded). */
+export function countCompletedSoloAttempts(attempts: TrainingAttempt[]): number {
+  return attempts.filter((a) => {
+    if (a.mode === 'live' || a.liveEventSourceSessionId) return false;
+    return a.completedAt != null;
+  }).length;
+}
+
+export function hasReachedTrainingQuizAttemptLimit(
+  quiz: TrainingQuizSet,
+  attempts: TrainingAttempt[]
+): boolean {
+  const max = getTrainingQuizMaxAttempts(quiz);
+  if (max == null) return false;
+  return countCompletedSoloAttempts(attempts) >= max;
+}
+
 /** Archived CFUs stay in the bank for question import but leave active lists. */
 export function isTrainingQuizArchived(quiz: TrainingQuizSet): boolean {
   return quiz.isArchived === true;

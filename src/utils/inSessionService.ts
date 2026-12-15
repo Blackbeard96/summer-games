@@ -163,6 +163,10 @@ export async function createSession(
     // CRITICAL: Ensure all required fields are defined (no undefined values)
     const sessionData = {
       classId: classId || '',
+      // Mirror for Universal/multi-class rules (`studentClassId in classIds`) and discovery.
+      classIds: classId ? [classId] : [],
+      inviteAllClasses: false,
+      eventType: 'live_event' as const,
       className: className || '',
       teacherId: hostUid || '', // Keep for backward compatibility
       hostUid: hostUid || '',
@@ -213,8 +217,21 @@ export async function createSession(
       const enrolled = classroomSnap.exists()
         ? ((classroomSnap.data().students as string[]) || []).filter(Boolean)
         : [];
+      // Also alert students whose profile classId matches but who are missing from the roster.
+      let profileMatches: string[] = [];
+      try {
+        const profileSnap = await getDocs(
+          query(collection(db, 'students'), where('classId', '==', classId))
+        );
+        profileMatches = profileSnap.docs.map((d) => d.id);
+      } catch (profileErr) {
+        debugError('inSessionService', 'Profile classId notify query failed (roster alerts still sent)', profileErr);
+      }
+      const studentIds = Array.from(new Set([...enrolled, ...profileMatches])).filter(
+        (id) => id && id !== hostUid
+      );
       await notifyStudentsOfLiveEvent({
-        studentIds: enrolled.filter((id) => id !== hostUid),
+        studentIds,
         sessionId: sessionRef.id,
         className,
         classId,

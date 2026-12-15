@@ -209,7 +209,11 @@ const TrainingGroundsAdmin: React.FC = () => {
     classIds: [] as string[],
     tags: [] as string[],
     isPublished: false,
+    /** Empty string = unlimited; positive integer = max solo attempts. */
+    maxAttempts: '' as string,
   });
+  const [maxAttemptsDraft, setMaxAttemptsDraft] = useState('');
+  const [savingMaxAttempts, setSavingMaxAttempts] = useState(false);
 
   const [questionForm, setQuestionForm] = useState({
     questionType: 'multiple_choice' as TrainingQuestionType,
@@ -592,6 +596,14 @@ const TrainingGroundsAdmin: React.FC = () => {
     }
   };
 
+  const parseMaxAttemptsInput = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const n = Math.floor(Number(trimmed));
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return n;
+  };
+
   const handleCreateQuizSet = async () => {
     if (!currentUser || !quizSetForm.title.trim()) {
       alert('Please enter a title');
@@ -601,8 +613,14 @@ const TrainingGroundsAdmin: React.FC = () => {
       alert('Choose at least one class before publishing. Students only see CFUs assigned to their class.');
       return;
     }
+    const maxAttemptsRaw = quizSetForm.maxAttempts.trim();
+    if (maxAttemptsRaw && (Number.isNaN(Number(maxAttemptsRaw)) || Number(maxAttemptsRaw) < 1)) {
+      alert('Max attempts must be a whole number of 1 or more, or leave blank for unlimited.');
+      return;
+    }
 
     try {
+      const maxAttempts = parseMaxAttemptsInput(quizSetForm.maxAttempts);
       const quizSetId = await createQuizSet({
         title: quizSetForm.title,
         description: quizSetForm.description,
@@ -611,6 +629,7 @@ const TrainingGroundsAdmin: React.FC = () => {
         isPublished: quizSetForm.isPublished,
         tags: quizSetForm.tags,
         playerCompletionsEnabled: true,
+        maxAttempts,
       });
 
       alert('Quiz set created successfully!');
@@ -621,6 +640,7 @@ const TrainingGroundsAdmin: React.FC = () => {
         classIds: [],
         tags: [],
         isPublished: false,
+        maxAttempts: '',
       });
       await loadQuizSets();
       
@@ -629,10 +649,36 @@ const TrainingGroundsAdmin: React.FC = () => {
       if (newQuizSetDoc.exists()) {
         const newQuizSet = { id: newQuizSetDoc.id, ...newQuizSetDoc.data() } as TrainingQuizSet;
         setSelectedQuizSet(newQuizSet);
+        setMaxAttemptsDraft(
+          newQuizSet.maxAttempts && newQuizSet.maxAttempts > 0 ? String(newQuizSet.maxAttempts) : ''
+        );
       }
     } catch (error) {
       console.error('Error creating quiz set:', error);
       alert('Failed to create quiz set');
+    }
+  };
+
+  const handleSaveMaxAttempts = async () => {
+    if (!selectedQuizSet) return;
+    const raw = maxAttemptsDraft.trim();
+    if (raw && (Number.isNaN(Number(raw)) || Number(raw) < 1)) {
+      alert('Max attempts must be a whole number of 1 or more, or leave blank for unlimited.');
+      return;
+    }
+    setSavingMaxAttempts(true);
+    try {
+      const maxAttempts = parseMaxAttemptsInput(maxAttemptsDraft);
+      await updateQuizSet(selectedQuizSet.id, { maxAttempts });
+      const next = { ...selectedQuizSet, maxAttempts };
+      setSelectedQuizSet(next);
+      setQuizSets((prev) => prev.map((q) => (q.id === next.id ? next : q)));
+      setMaxAttemptsDraft(maxAttempts != null ? String(maxAttempts) : '');
+    } catch (e) {
+      console.error('Error saving max attempts:', e);
+      alert('Failed to save max attempts');
+    } finally {
+      setSavingMaxAttempts(false);
     }
   };
 
@@ -1621,11 +1667,36 @@ const TrainingGroundsAdmin: React.FC = () => {
               </label>
             </div>
 
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: '600' }}>
+                Max attempts (Training Grounds)
+              </label>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={quizSetForm.maxAttempts}
+                onChange={(e) => setQuizSetForm({ ...quizSetForm, maxAttempts: e.target.value })}
+                style={{ width: '100%', padding: '0.5rem', border: '1px solid #ccc', borderRadius: '0.5rem' }}
+                placeholder="Leave blank for unlimited"
+              />
+              <p style={{ margin: '0.35rem 0 0', fontSize: '0.8rem', color: '#6b7280' }}>
+                Limits how many times each player can complete this quiz solo. Live Event plays do not count.
+              </p>
+            </div>
+
             <div style={{ display: 'flex', gap: '1rem', justifyContent: 'flex-end' }}>
               <button
                 onClick={() => {
                   setShowCreateForm(false);
-                  setQuizSetForm({ title: '', description: '', classIds: [], tags: [], isPublished: false });
+                  setQuizSetForm({
+                    title: '',
+                    description: '',
+                    classIds: [],
+                    tags: [],
+                    isPublished: false,
+                    maxAttempts: '',
+                  });
                 }}
                 style={{
                   padding: '0.5rem 1rem',
@@ -1962,7 +2033,12 @@ const TrainingGroundsAdmin: React.FC = () => {
                 nodes.push(
                   <div
                     key={quizSet.id}
-                    onClick={() => setSelectedQuizSet(quizSet)}
+                    onClick={() => {
+                      setSelectedQuizSet(quizSet);
+                      setMaxAttemptsDraft(
+                        quizSet.maxAttempts && quizSet.maxAttempts > 0 ? String(quizSet.maxAttempts) : ''
+                      );
+                    }}
                     style={{
                       padding: '1rem',
                       paddingLeft: '0.7rem',
@@ -2282,6 +2358,57 @@ const TrainingGroundsAdmin: React.FC = () => {
                   {savingPlayerCompletions && (
                     <div style={{ fontSize: '0.72rem', color: '#92400e', marginTop: '0.35rem' }}>Saving…</div>
                   )}
+                  <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid #fde68a' }}>
+                    <label
+                      style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#78350f', marginBottom: '0.35rem' }}
+                      htmlFor="tg-max-attempts"
+                    >
+                      Max attempts per player
+                    </label>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <input
+                        id="tg-max-attempts"
+                        type="number"
+                        min={1}
+                        step={1}
+                        value={maxAttemptsDraft}
+                        onChange={(e) => setMaxAttemptsDraft(e.target.value)}
+                        disabled={savingMaxAttempts}
+                        placeholder="Unlimited"
+                        style={{
+                          width: 120,
+                          padding: '0.4rem 0.5rem',
+                          border: '1px solid #fcd34d',
+                          borderRadius: '0.4rem',
+                          fontSize: '0.85rem',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveMaxAttempts()}
+                        disabled={savingMaxAttempts}
+                        style={{
+                          padding: '0.4rem 0.75rem',
+                          background: '#b45309',
+                          color: 'white',
+                          border: 'none',
+                          borderRadius: '0.4rem',
+                          cursor: savingMaxAttempts ? 'wait' : 'pointer',
+                          fontSize: '0.8rem',
+                          fontWeight: 600,
+                          opacity: savingMaxAttempts ? 0.7 : 1,
+                        }}
+                      >
+                        {savingMaxAttempts ? 'Saving…' : 'Save limit'}
+                      </button>
+                    </div>
+                    <p style={{ margin: '0.35rem 0 0', fontSize: '0.72rem', color: '#92400e' }}>
+                      Leave blank for unlimited. Only solo Training Grounds completions count (not Live Events).
+                      {selectedQuizSet.maxAttempts && selectedQuizSet.maxAttempts > 0
+                        ? ` Current limit: ${selectedQuizSet.maxAttempts}.`
+                        : ' Currently unlimited.'}
+                    </p>
+                  </div>
                 </div>
                 </div>
               </div>

@@ -543,10 +543,20 @@ const ClassroomManagement: React.FC = () => {
       };
 
       const roomRef = await addDoc(collection(db, 'inSessionRooms'), roomData);
+      const rosterIds = selectedClassrooms.flatMap((c) => c.students || []);
+      let profileIds: string[] = [];
+      try {
+        const profileSnaps = await Promise.all(
+          dedupedClassIds.map((cid) =>
+            getDocs(query(collection(db, 'students'), where('classId', '==', cid)))
+          )
+        );
+        profileIds = profileSnaps.flatMap((snap) => snap.docs.map((d) => d.id));
+      } catch (profileErr) {
+        console.warn('[ClassroomManagement] Profile classId notify query failed', profileErr);
+      }
       const enrolledIds = Array.from(
-        new Set(
-          selectedClassrooms.flatMap((c) => c.students || []).filter((id) => id && id !== authUid)
-        )
+        new Set([...rosterIds, ...profileIds].filter((id) => id && id !== authUid))
       );
       await notifyStudentsOfLiveEvent({
         studentIds: enrolledIds,

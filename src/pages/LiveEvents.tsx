@@ -130,7 +130,7 @@ const LiveEvents: React.FC = () => {
     const runFetch = async () => {
       try {
         const { collection, getDocs, query, where } = await import('firebase/firestore');
-        const rows = await getVisibleLiveEventsForUser(userClassrooms, ['open', 'active', 'live']);
+        const rows = await getVisibleLiveEventsForUser(userClassrooms, ['open', 'active', 'live'], currentUser.uid);
         const byId = new Map(rows.map((r) => [r.id, r]));
 
         // Hosts may not be enrolled in the class — still show rooms they host / teach

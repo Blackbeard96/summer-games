@@ -446,6 +446,58 @@ export async function adminSetWorkCompletion(args: {
   }
 }
 
+/**
+ * Mark active `auto_live_event` Work Board items complete for a student (idempotent).
+ * Called when Class Flow work is approved or a sprint is marked complete.
+ */
+export async function completeAutoLiveEventWorkForStudent(args: {
+  studentId: string;
+  classId: string;
+  sessionId: string;
+  sourceLabel?: string;
+}): Promise<string[]> {
+  const classId = (args.classId || '').trim();
+  if (!args.studentId || !classId) return [];
+  const items = await listWorkItemsForClass(classId, { status: 'active' });
+  const autoItems = items.filter((i) => i.completionMode === 'auto_live_event');
+  if (!autoItems.length) return [];
+
+  const completedIds: string[] = [];
+  for (const work of autoItems) {
+    try {
+      const existing = await getWorkCompletion(work.id, args.studentId);
+      if (existing?.status === 'verified' || existing?.status === 'submitted') continue;
+      const wAwarded = Math.max(0, Number(work.wValue) || 0);
+      const ppAwarded = Math.max(0, Math.floor(Number(work.ppReward) || 0));
+      const id = workCompletionDocId(work.id, args.studentId);
+      await setDoc(
+        doc(db, WORK_COMPLETIONS, id),
+        {
+          id,
+          workId: work.id,
+          studentId: args.studentId,
+          classId: work.classId,
+          status: 'verified',
+          wAwarded,
+          ppAwarded,
+          submittedAt: serverTimestamp(),
+          verifiedAt: serverTimestamp(),
+          verifiedBy: 'auto_live_event',
+          autoSource: args.sessionId,
+          evidence: args.sourceLabel || 'Completed via Live Event',
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      await applyVerifiedWorkSideEffects(work, args.studentId, wAwarded, ppAwarded);
+      completedIds.push(work.id);
+    } catch (e) {
+      console.warn('[workBoard] auto_live_event complete failed', work.id, args.studentId, e);
+    }
+  }
+  return completedIds;
+}
+
 async function applyVerifiedWorkSideEffects(
   work: WorkItem,
   studentId: string,

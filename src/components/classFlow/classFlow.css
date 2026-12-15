@@ -194,6 +194,10 @@
 }
 .cf-roster-list li.cf-roster-pending .cf-roster-name { color: #fef3c7; font-weight: 700; }
 .cf-roster-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-roster-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; flex-shrink: 0; }
+.cf-roster-actions .cf-btn { padding: 4px 8px; font-size: 12px; }
+.cf-fullscreen-review { width: 100%; margin-top: 12px; max-height: min(42vh, 420px); overflow-y: auto; }
+.cf-fullscreen-body--roster .cf-fullscreen-review .cf-card { margin-top: 8px; }
 .cf-fullscreen-item { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
 .cf-fullscreen-item-num {
   font-family: 'Cinzel', serif;

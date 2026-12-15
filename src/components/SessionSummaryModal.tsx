@@ -68,7 +68,6 @@ const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
     });
     return ids;
   }, [summary?.hostUid, roomPlayers]);
-  const viewerIsHost = hostIds.has(currentPlayerId);
 
   const summaryPlayers = React.useMemo(
     () =>
@@ -115,12 +114,11 @@ const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
     };
   }, [isOpen, summary, summaryPlayers]);
 
-  // Rebuild when missing, or (host only) when the stored summary predates Live Event activity tracking.
+  // Always rebuild Work Completed when the summary opens so Class Flow approvals and late
+  // Work Board completions are not stuck at the finalize-time snapshot.
   React.useEffect(() => {
-    if (!isOpen || !summary?.sessionId) return;
-    const stale = !summary.workSummary || (viewerIsHost && summary.workSummary.activities === undefined);
-    if (!stale || !resolvedClasses) {
-      setLiveWorkSummary(null);
+    if (!isOpen || !summary?.sessionId || !resolvedClasses) {
+      if (!isOpen) setLiveWorkSummary(null);
       return;
     }
     let cancelled = false;
@@ -142,7 +140,7 @@ const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, summary, summaryPlayers, viewerIsHost, resolvedClasses]);
+  }, [isOpen, summary, summaryPlayers, resolvedClasses]);
 
   const displaySummary = React.useMemo(() => {
     if (!summary) return null;
@@ -688,7 +686,10 @@ const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
                   <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
                     {activities.map((a) => (
                       <li key={a.id} style={{ fontSize: '0.85rem', color: '#334155', padding: '0.15rem 0' }}>
-                        <strong>{a.kind === 'exam' ? 'Exam' : 'Live quiz'}:</strong> {a.title} —{' '}
+                        <strong>
+                          {a.kind === 'class_flow' ? 'Class Flow' : a.kind === 'exam' ? 'Exam' : 'Live quiz'}:
+                        </strong>{' '}
+                        {a.title} —{' '}
                         {a.completedPlayerIds.filter((uid) => !hostIds.has(uid)).length} / {activityRoster.length}{' '}
                         {a.kind === 'exam' ? 'submitted' : 'completed'}
                       </li>

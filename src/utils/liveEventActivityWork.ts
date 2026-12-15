@@ -4,14 +4,15 @@ import type { LiveEventActivityWork } from '../types/inSessionStats';
 import { getQuizSet } from './trainingGroundsService';
 
 /**
- * Work students did inside a Live Event: Exam Mode submissions and completed live quizzes.
- * Reads staff/host-only collections, so call from the host's client.
+ * Work students did inside a Live Event: Class Flow approved submissions, Exam Mode, and live quizzes.
+ * Class Flow reads the room subcollection (visible to hosts/participants); exam/quiz logs may be host-only.
  */
 export async function loadLiveEventActivityWork(
   sessionId: string,
   rosterIds: string[]
 ): Promise<LiveEventActivityWork[]> {
   const roster = new Set(rosterIds);
+  const classFlow = new Map<string, { title: string; done: Set<string> }>();
   const exams = new Map<string, { title: string; done: Set<string> }>();
   const quizzes = new Map<string, Set<string>>();
 
@@ -21,7 +22,11 @@ export async function loadLiveEventActivityWork(
     return cur;
   };
 
-  const [progressSnap, examLogSnap, attemptSnap] = await Promise.all([
+  const [cfSnap, progressSnap, examLogSnap, attemptSnap] = await Promise.all([
+    getDocs(collection(db, 'inSessionRooms', sessionId, 'cfSubmissions')).catch((e) => {
+      console.warn('[liveEventActivityWork] cfSubmissions', e);
+      return null;
+    }),
     getDocs(collection(db, 'inSessionRooms', sessionId, 'examProgress')).catch((e) => {
       console.warn('[liveEventActivityWork] examProgress', e);
       return null;
@@ -39,6 +44,32 @@ export async function loadLiveEventActivityWork(
       return null;
     }),
   ]);
+
+  cfSnap?.docs.forEach((d) => {
+    const data = d.data() as {
+      status?: string;
+      assignmentId?: string;
+      assignmentTitle?: string;
+      playerId?: string;
+      contributorIds?: string[];
+    };
+    if (data.status !== 'approved') return;
+    const assignmentId = String(data.assignmentId || d.id);
+    const entry = classFlow.get(assignmentId) || {
+      title: String(data.assignmentTitle || 'Class Flow work'),
+      done: new Set<string>(),
+    };
+    if (data.assignmentTitle) entry.title = String(data.assignmentTitle);
+    const uids = Array.isArray(data.contributorIds) && data.contributorIds.length
+      ? data.contributorIds
+      : data.playerId
+        ? [data.playerId]
+        : [];
+    uids.forEach((uid) => {
+      if (uid && roster.has(uid)) entry.done.add(uid);
+    });
+    classFlow.set(assignmentId, entry);
+  });
 
   progressSnap?.docs.forEach((d) => {
     const data = d.data() as { examQuizSetId?: string; completed?: boolean; playerId?: string };
@@ -75,6 +106,15 @@ export async function loadLiveEventActivityWork(
   };
 
   const activities: LiveEventActivityWork[] = [];
+  for (const [assignmentId, entry] of Array.from(classFlow.entries())) {
+    if (entry.done.size === 0) continue;
+    activities.push({
+      id: `class_flow:${assignmentId}`,
+      kind: 'class_flow',
+      title: entry.title || 'Class Flow work',
+      completedPlayerIds: Array.from(entry.done),
+    });
+  }
   for (const [quizSetId, entry] of Array.from(exams.entries())) {
     activities.push({
       id: `exam:${quizSetId}`,

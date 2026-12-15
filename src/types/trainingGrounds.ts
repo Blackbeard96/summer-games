@@ -63,6 +63,11 @@ export interface TrainingQuizSet {
    * Missing or true = accepting completions (backward compatible).
    */
   playerCompletionsEnabled?: boolean;
+  /**
+   * Max completed solo Training Grounds attempts per player.
+   * Missing, null, or ≤0 = unlimited. Live Event attempts do not count toward this cap.
+   */
+  maxAttempts?: number | null;
   questionCount: number; // Denormalized count
   tags?: string[];
   /** If true, quiz can be launched in Live Event Quiz Mode. Default true when undefined. */

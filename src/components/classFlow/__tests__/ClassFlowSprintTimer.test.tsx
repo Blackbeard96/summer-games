@@ -111,6 +111,50 @@ describe('ClassFlowSubmitModal', () => {
     ]);
   });
 
+  it('lets hosts approve awaiting review work from the expanded roster', async () => {
+    const approvePlayer = jest.fn(async () => ({ ok: true as const }));
+    const requestRevision = jest.fn(async () => ({ ok: true as const }));
+    const acceptForPlayer = jest.fn(async () => ({ ok: true as const }));
+    const notify = jest.fn();
+    render(
+      <ClassFlowSprintTimer
+        sprint={sprint()}
+        nowMs={60_000}
+        expandable
+        acceptLate={false}
+        roster={[
+          {
+            uid: 'p1',
+            name: 'Alietou',
+            inSession: true,
+            submitted: 1,
+            approved: 0,
+            revisions: 0,
+            total: 1,
+            firstSubmittedAt: 1,
+            lastSubmittedAt: 1,
+            resubmitted: false,
+          },
+        ]}
+        facilitatorReview={{
+          sessionId: 's1',
+          actorUid: 'host',
+          support: [],
+          rewardedUids: [],
+          actions: { approvePlayer, requestRevision, acceptForPlayer },
+          notify,
+        }}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Full screen/ }));
+    const dialog = screen.getByRole('dialog');
+    const approveBtns = within(dialog).getAllByRole('button', { name: /Approve/ });
+    expect(approveBtns.length).toBeGreaterThan(0);
+    fireEvent.click(approveBtns[0]);
+    await screen.findByRole('dialog');
+    expect(approvePlayer).toHaveBeenCalledWith('p1');
+  });
+
   it('shows sprint and work images beside the objective and instructions in full screen', () => {
     render(
       <ClassFlowSprintTimer
