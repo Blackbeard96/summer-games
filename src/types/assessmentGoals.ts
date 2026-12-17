@@ -274,6 +274,7 @@ export type PPLedgerSourceType =
   | 'skillUpgrade'
   | 'battlePass'
   | 'classSkill'
+  | 'vaultRestoration'
   | 'other';
 
 export interface PPLedgerEntry {

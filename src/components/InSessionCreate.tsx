@@ -11,6 +11,10 @@ import {
 } from '../constants/energyTypes';
 import { buildLiveEventTargeting, type LiveEventType } from '../utils/liveEventEligibility';
 import { DEFAULT_LIVE_EVENT_EXAM_SETTINGS } from '../types/liveEventExam';
+import {
+  defaultPreEventPrepConfig,
+  type PreEventPrepConfig,
+} from '../types/liveEventPrep';
 
 interface ClassroomOption {
   id: string;
@@ -30,6 +34,9 @@ const InSessionCreate: React.FC = () => {
   const [liveEventMode, setLiveEventMode] = useState<LiveEventModeType>('class_flow');
   const [goalLinkingEnabled, setGoalLinkingEnabled] = useState(true);
   const [neutralEnergyOverride, setNeutralEnergyOverride] = useState<EnergyType>('kinetic');
+  const [prepConfig, setPrepConfig] = useState<PreEventPrepConfig>(() =>
+    defaultPreEventPrepConfig('class_flow')
+  );
 
   useEffect(() => {
     if (!currentUser) return;
@@ -119,6 +126,7 @@ const InSessionCreate: React.FC = () => {
         /** Season 1 — live event taxonomy (defaults safe for older clients). */
         liveEventMode,
         goalLinkingEnabled,
+        preEventPrepConfig: prepConfig,
         /** Display + analytics: Physical / Mental / Emotional / Spiritual */
         energyType: battleEnergyType,
         energyTypeAwarded,
@@ -293,7 +301,14 @@ const InSessionCreate: React.FC = () => {
           <label style={{ display: 'block', fontWeight: 600, marginBottom: 8 }}>Live event mode (Season 1)</label>
           <select
             value={liveEventMode}
-            onChange={(e) => setLiveEventMode(e.target.value as LiveEventModeType)}
+            onChange={(e) => {
+              const nextMode = e.target.value as LiveEventModeType;
+              setLiveEventMode(nextMode);
+              setPrepConfig((prev) => ({
+                ...prev,
+                enabled: defaultPreEventPrepConfig(nextMode).enabled,
+              }));
+            }}
             style={{ width: '100%', padding: '0.5rem', borderRadius: 8, border: '1px solid #d1d5db' }}
           >
             <option value="class_flow">Class Flow — {battleEnergyDisplayLabel(getBattleEnergyTypeForLiveEventMode('class_flow'))}</option>
@@ -323,6 +338,73 @@ const InSessionCreate: React.FC = () => {
             <input type="checkbox" checked={goalLinkingEnabled} onChange={(e) => setGoalLinkingEnabled(e.target.checked)} />
             Link player responses to goals (Season 1)
           </label>
+
+          <div
+            style={{
+              marginTop: 14,
+              padding: '0.85rem 1rem',
+              borderRadius: 8,
+              border: '1px solid #d1d5db',
+              background: '#f9fafb',
+            }}
+          >
+            <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#111827', marginBottom: 6 }}>
+              🛡️ Pre-Event Preparation &amp; Vault Restoration
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.88rem', color: '#1f2937' }}>
+              <input
+                type="checkbox"
+                checked={prepConfig.enabled}
+                onChange={(e) => setPrepConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
+              />
+              Enable Pre-Event Preparation (restore Health &amp; Shields with PP before joining)
+            </label>
+            {prepConfig.enabled && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8, paddingLeft: 20 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: '#374151' }}>
+                  <input
+                    type="checkbox"
+                    checked={prepConfig.allowHealthRestoration}
+                    onChange={(e) =>
+                      setPrepConfig((prev) => ({ ...prev, allowHealthRestoration: e.target.checked }))
+                    }
+                  />
+                  Allow Health Restoration
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: '#374151' }}>
+                  <input
+                    type="checkbox"
+                    checked={prepConfig.allowShieldRecharge}
+                    onChange={(e) =>
+                      setPrepConfig((prev) => ({ ...prev, allowShieldRecharge: e.target.checked }))
+                    }
+                  />
+                  Allow Shield Recharge
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: '#374151' }}>
+                  <input
+                    type="checkbox"
+                    checked={prepConfig.allowCustomRecharge}
+                    disabled={!prepConfig.allowShieldRecharge}
+                    onChange={(e) =>
+                      setPrepConfig((prev) => ({ ...prev, allowCustomRecharge: e.target.checked }))
+                    }
+                  />
+                  Allow Custom Recharge Amounts
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: '#374151' }}>
+                  <input
+                    type="checkbox"
+                    checked={prepConfig.showLowResourceWarnings}
+                    onChange={(e) =>
+                      setPrepConfig((prev) => ({ ...prev, showLowResourceWarnings: e.target.checked }))
+                    }
+                  />
+                  Show Low Resource Warnings (below 25%)
+                </label>
+              </div>
+            )}
+          </div>
         </div>
         <div style={{ display: 'flex', gap: '1rem' }}>
           <button

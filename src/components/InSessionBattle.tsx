@@ -795,9 +795,9 @@ const InSessionBattle: React.FC<InSessionBattleProps> = ({
         const capacity = vaultData.capacity || studentData.powerPoints || 1000;
         // Max HP: vault uses 10% of capacity; minimum 100, or level * 10
         const maxHp = Math.max(100, Math.floor(Number(capacity) * 0.1), playerLevel * 10);
-        // Current HP: use vault's current vault health so session matches Vault Management / Battle Arena
+        // Current HP: use vault's current vault health (separate from PP so spending PP doesn't drop HP)
         const currentVaultHp = vaultData.vaultHealth !== undefined
-          ? Math.min(vaultData.vaultHealth, maxHp, vaultData.currentPP ?? maxHp)
+          ? Math.min(vaultData.vaultHealth, maxHp)
           : maxHp;
         const hp = currentVaultHp;
         // Max Shield: from vault upgrades (maxShieldStrength) so it reflects player upgrades

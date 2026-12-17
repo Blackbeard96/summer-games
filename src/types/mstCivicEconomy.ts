@@ -56,13 +56,18 @@ export interface MstCivicTaxLedgerEntry {
   baseTax: number;
   roleDiscount: number;
   finalTaxOwed: number;
+  /** PP actually deducted this run (never exceeds balance before). */
+  amountCollected?: number;
   ppBalanceBefore: number;
+  /** Remaining PP after this tax run. */
   ppBalanceAfter: number;
   status: CivicTaxLedgerStatus;
   paidAt?: Timestamp | null;
   defaultedAt?: Timestamp | null;
   weekId: string;
   nextTaxDate: number;
+  /** When this tax run was executed (ISO or Firestore timestamp). */
+  runAt?: Timestamp | null;
   createdAt?: Timestamp;
 }
 

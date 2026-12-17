@@ -17,6 +17,8 @@ import {
   backfillLiveEventHistoryFromRoom,
   backfillMissingLiveEventHistory,
   downloadTextFile,
+  enrichClassFlowHistoryFromRoom,
+  enrichExamHistoryMetrics,
   exportParticipantsCsv,
   exportQuestionsCsv,
   exportSkillsCsv,
@@ -284,11 +286,32 @@ const LiveEventHistoryAdmin: React.FC = () => {
     setTimeline([]);
     setTimelineCursor(undefined);
     try {
-      const [s, p, q] = await Promise.all([
-        getLiveEventSession(id),
-        getLiveEventParticipants(id),
-        getLiveEventQuestions(id),
-      ]);
+      let s = await getLiveEventSession(id);
+      if (
+        s &&
+        (s.eventType === 'class_flow' || s.eventType === 'neutral_flow') &&
+        (typeof s.overview?.classFlowSprintsCompleted !== 'number' ||
+          !Array.isArray(s.classFlowSprints) ||
+          s.classFlowSprints.length === 0)
+      ) {
+        try {
+          s = (await enrichClassFlowHistoryFromRoom(id)) || s;
+        } catch (enrichErr) {
+          console.warn('[LiveEventHistory] class flow enrich failed', enrichErr);
+        }
+      }
+      if (
+        s &&
+        s.eventType === 'exam' &&
+        (typeof s.overview?.examPassRate !== 'number' || typeof s.overview?.examScoreMin !== 'number')
+      ) {
+        try {
+          s = (await enrichExamHistoryMetrics(id)) || s;
+        } catch (enrichErr) {
+          console.warn('[LiveEventHistory] exam enrich failed', enrichErr);
+        }
+      }
+      const [p, q] = await Promise.all([getLiveEventParticipants(id), getLiveEventQuestions(id)]);
       setSession(s);
       setParticipants(p);
       setQuestions(q);
@@ -361,6 +384,23 @@ const LiveEventHistoryAdmin: React.FC = () => {
   if (selectedId && session) {
     const o = session.overview || {};
     const battle = isBattleType(session.eventType);
+    const classFlow = session.eventType === 'class_flow' || session.eventType === 'neutral_flow';
+    const isExam = session.eventType === 'exam';
+    const approvedFromParticipants = participants
+      .filter((p) => p.classFlowApproved)
+      .map((p) => p.playerName || p.userId)
+      .sort((a, b) => a.localeCompare(b));
+    const approvedNames =
+      (o.classFlowApprovedPlayerNames && o.classFlowApprovedPlayerNames.length
+        ? o.classFlowApprovedPlayerNames
+        : approvedFromParticipants) || [];
+    const masteryNames =
+      (o.examMasteryPlayerNames && o.examMasteryPlayerNames.length
+        ? o.examMasteryPlayerNames
+        : participants
+            .filter((p) => p.examReachedMastery)
+            .map((p) => p.playerName || p.userId)
+            .sort((a, b) => a.localeCompare(b))) || [];
 
     return (
       <div style={styles.root}>
@@ -398,6 +438,30 @@ const LiveEventHistoryAdmin: React.FC = () => {
           {session.winnerNames?.length ? (
             <p style={{ margin: '0 0 8px', color: GOLD }}>Winner: {session.winnerNames.join(', ')}</p>
           ) : null}
+          {classFlow && typeof o.classFlowSprintsCompleted === 'number' ? (
+            <p style={{ margin: '0 0 8px', color: '#d5deef' }}>
+              Sprints completed: {o.classFlowSprintsCompleted}
+              {typeof o.classFlowSprintsRun === 'number' ? ` / ${o.classFlowSprintsRun}` : ''}
+              {typeof o.classFlowWorkAssigned === 'number'
+                ? ` · Work assigned: ${o.classFlowWorkAssigned}`
+                : ''}
+              {typeof o.classFlowStudentsApproved === 'number'
+                ? ` · Approved: ${o.classFlowStudentsApproved}`
+                : ''}
+            </p>
+          ) : null}
+          {isExam && (o.examScoreRangeLabel || typeof o.examPassRate === 'number') ? (
+            <p style={{ margin: '0 0 8px', color: '#d5deef' }}>
+              {o.examScoreRangeLabel ? `Score range: ${o.examScoreRangeLabel}` : ''}
+              {o.examScoreRangeLabel && typeof o.examPassRate === 'number' ? ' · ' : ''}
+              {typeof o.examPassRate === 'number'
+                ? `Pass rate: ${o.examPassRate}% (≥${o.examPassThreshold ?? 70}%)`
+                : ''}
+              {typeof o.examMasteryCount === 'number'
+                ? ` · Mastery (≥${o.examMasteryThreshold ?? 85}%): ${o.examMasteryCount}`
+                : ''}
+            </p>
+          ) : null}
           {o.weakestSkillName ? (
             <p style={{ margin: 0, color: '#f0b4b4' }}>
               Weakest skill: {o.weakestSkillName} — {o.weakestSkillAccuracy}%
@@ -422,6 +486,67 @@ const LiveEventHistoryAdmin: React.FC = () => {
             value={typeof o.completionRate === 'number' ? `${o.completionRate}%` : '—'}
           />
           <StatCard label="Duration" value={formatDuration(session.duration)} />
+          {classFlow ? (
+            <>
+              <StatCard
+                label="Sprints Completed"
+                value={
+                  typeof o.classFlowSprintsCompleted === 'number'
+                    ? typeof o.classFlowSprintsRun === 'number'
+                      ? `${o.classFlowSprintsCompleted} / ${o.classFlowSprintsRun}`
+                      : o.classFlowSprintsCompleted
+                    : '—'
+                }
+              />
+              <StatCard
+                label="Work Assigned"
+                value={typeof o.classFlowWorkAssigned === 'number' ? o.classFlowWorkAssigned : '—'}
+              />
+              <StatCard
+                label="Work Approvals"
+                value={typeof o.classFlowWorkApprovals === 'number' ? o.classFlowWorkApprovals : '—'}
+              />
+              <StatCard
+                label="Students Approved"
+                value={typeof o.classFlowStudentsApproved === 'number' ? o.classFlowStudentsApproved : '—'}
+              />
+            </>
+          ) : null}
+          {isExam ? (
+            <>
+              <StatCard label="Score Range" value={o.examScoreRangeLabel || '—'} />
+              <StatCard
+                label="Class Pass Rate"
+                value={
+                  typeof o.examPassRate === 'number'
+                    ? `${o.examPassRate}% (≥${o.examPassThreshold ?? 70}%)`
+                    : '—'
+                }
+              />
+              <StatCard
+                label="Mastery (≥85%)"
+                value={
+                  typeof o.examMasteryCount === 'number'
+                    ? `${o.examMasteryCount}${
+                        typeof o.examMasteryRate === 'number' ? ` · ${o.examMasteryRate}%` : ''
+                      }`
+                    : '—'
+                }
+              />
+              <StatCard
+                label="Passed"
+                value={
+                  typeof o.examPassCount === 'number'
+                    ? `${o.examPassCount}${
+                        typeof session.participantCount === 'number'
+                          ? ` / ${session.participantCount}`
+                          : ''
+                      }`
+                    : '—'
+                }
+              />
+            </>
+          ) : null}
           {battle ? (
             <>
               <StatCard label="Total Damage" value={o.totalDamage ?? '—'} />
@@ -431,6 +556,74 @@ const LiveEventHistoryAdmin: React.FC = () => {
             </>
           ) : null}
         </div>
+
+        {isExam && (masteryNames.length > 0 || typeof o.examPassRate === 'number') ? (
+          <div style={styles.section}>
+            <h3 style={styles.h3}>Exam Outcomes</h3>
+            <div style={{ ...styles.card, cursor: 'default', marginBottom: 10, padding: '0.85rem 1rem' }}>
+              <p style={{ margin: '0 0 6px', color: '#d5deef' }}>
+                <strong style={{ color: GOLD }}>Score range:</strong>{' '}
+                {o.examScoreRangeLabel || '—'}
+              </p>
+              <p style={{ margin: '0 0 6px', color: '#d5deef' }}>
+                <strong style={{ color: GOLD }}>Class pass rate:</strong>{' '}
+                {typeof o.examPassRate === 'number'
+                  ? `${o.examPassRate}% (${o.examPassCount ?? 0} at ≥${o.examPassThreshold ?? 70}%)`
+                  : '—'}
+              </p>
+              <p style={{ margin: 0, color: '#d5deef', lineHeight: 1.55 }}>
+                <strong style={{ color: GOLD }}>
+                  Mastery (≥{o.examMasteryThreshold ?? 85}%):
+                </strong>{' '}
+                {masteryNames.length
+                  ? `${masteryNames.length} — ${masteryNames.join(', ')}`
+                  : 'None yet'}
+              </p>
+            </div>
+          </div>
+        ) : null}
+
+        {classFlow && ((session.classFlowSprints && session.classFlowSprints.length > 0) || approvedNames.length > 0) ? (
+          <div style={styles.section}>
+            <h3 style={styles.h3}>Class Flow Work</h3>
+            {(session.classFlowSprints || []).map((sp) => (
+              <div
+                key={sp.sprintId}
+                style={{
+                  ...styles.card,
+                  cursor: 'default',
+                  marginBottom: 10,
+                  padding: '0.85rem 1rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                  <strong style={{ color: GOLD }}>{sp.title}</strong>
+                  <span style={{ color: '#9aa8c7', fontSize: '0.85rem' }}>
+                    {sp.completed ? 'Completed' : sp.status || 'In progress'} · {sp.workAssigned} work assigned ·{' '}
+                    {sp.approvedPlayerNames.length} approved
+                  </span>
+                </div>
+                {sp.workTitles?.length ? (
+                  <p style={{ margin: '6px 0 0', color: '#9aa8c7', fontSize: '0.85rem' }}>
+                    Work: {sp.workTitles.join(', ')}
+                  </p>
+                ) : null}
+                {sp.approvedPlayerNames.length ? (
+                  <p style={{ margin: '6px 0 0', color: '#d5deef', fontSize: '0.9rem', lineHeight: 1.5 }}>
+                    Approved: {sp.approvedPlayerNames.join(', ')}
+                  </p>
+                ) : (
+                  <p style={{ margin: '6px 0 0', color: '#9aa8c7', fontSize: '0.85rem' }}>No approvals yet.</p>
+                )}
+              </div>
+            ))}
+            {!(session.classFlowSprints || []).length && approvedNames.length > 0 ? (
+              <p style={{ margin: 0, color: '#d5deef', lineHeight: 1.55 }}>
+                Approved students: {approvedNames.join(', ')}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
 
         {(session.insights || []).length > 0 && (
           <div style={styles.section}>
@@ -562,12 +755,28 @@ const LiveEventHistoryAdmin: React.FC = () => {
                     <th style={styles.th}>Score</th>
                     <th style={styles.th}>Accuracy</th>
                     <th style={styles.th}>Correct</th>
+                    {classFlow ? <th style={styles.th}>Sprint work</th> : null}
+                    {isExam ? <th style={styles.th}>Mastery</th> : null}
                     {battle ? <th style={styles.th}>Elims</th> : null}
                     <th style={styles.th}>Rewards</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {participants.map((p) => (
+                  {[...participants]
+                    .sort((a, b) => {
+                      if (classFlow) {
+                        const aa = a.classFlowApproved ? 1 : 0;
+                        const bb = b.classFlowApproved ? 1 : 0;
+                        if (aa !== bb) return bb - aa;
+                      }
+                      if (isExam) {
+                        const sa = typeof a.accuracy === 'number' ? a.accuracy : -1;
+                        const sb = typeof b.accuracy === 'number' ? b.accuracy : -1;
+                        if (sa !== sb) return sb - sa;
+                      }
+                      return (a.placement ?? 9999) - (b.placement ?? 9999);
+                    })
+                    .map((p) => (
                     <tr
                       key={p.userId}
                       style={{ cursor: 'pointer' }}
@@ -593,6 +802,29 @@ const LiveEventHistoryAdmin: React.FC = () => {
                             }`
                           : '—'}
                       </td>
+                      {classFlow ? (
+                        <td style={styles.td}>
+                          {p.classFlowApproved
+                            ? `Approved${
+                                p.classFlowWorkApproved != null && p.classFlowWorkAssigned != null
+                                  ? ` (${p.classFlowWorkApproved}/${p.classFlowWorkAssigned})`
+                                  : ''
+                              }`
+                            : p.classFlowWorkApproved
+                              ? `${p.classFlowWorkApproved} approved`
+                              : '—'}
+                        </td>
+                      ) : null}
+                      {isExam ? (
+                        <td style={styles.td}>
+                          {p.examReachedMastery ||
+                          (typeof p.accuracy === 'number' && p.accuracy >= (o.examMasteryThreshold ?? 85))
+                            ? '✓ Mastery'
+                            : typeof p.accuracy === 'number'
+                              ? `${p.accuracy}%`
+                              : '—'}
+                        </td>
+                      ) : null}
                       {battle ? <td style={styles.td}>{p.eliminations ?? 0}</td> : null}
                       <td style={styles.td}>
                         +{(p.ppEarned || 0) + (p.quizPp || 0)} PP

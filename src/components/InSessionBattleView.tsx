@@ -44,6 +44,40 @@ const InSessionBattleView: React.FC = () => {
         }
 
         const sessionData = sessionDoc.data();
+
+        // Direct link to /live-events/:eventId: redirect first-time non-host players to
+        // Pre-Event Preparation before mounting InSessionBattle (which auto-joins).
+        const roomStatus = String(sessionData.status || '');
+        const isRoomOpen = roomStatus === 'live' || roomStatus === 'active' || roomStatus === 'open';
+        if (isRoomOpen && !isExamLiveEventMode(sessionData.liveEventMode)) {
+          const isHost =
+            sessionData.hostUid === currentUser.uid || sessionData.teacherId === currentUser.uid;
+          const playersList = Array.isArray(sessionData.players) ? sessionData.players : [];
+          const isAlreadyIn = playersList.some((p: any) => p?.userId === currentUser.uid);
+          if (!isHost && !isAlreadyIn) {
+            const [{ normalizePreEventPrepConfig, shouldShowPreEventPrepForEvent }, { hasUserPreviouslyJoinedSession }] =
+              await Promise.all([
+                import('../types/liveEventPrep'),
+                import('../utils/vaultRestorationService'),
+              ]);
+            const hasPrev = await hasUserPreviouslyJoinedSession(sessionId, currentUser.uid, playersList);
+            const prepCfg = normalizePreEventPrepConfig(
+              sessionData.preEventPrepConfig,
+              sessionData.liveEventMode
+            );
+            if (
+              shouldShowPreEventPrepForEvent(prepCfg, {
+                isHost,
+                isAlreadyInSession: isAlreadyIn,
+                hasPreviouslyJoined: hasPrev,
+              })
+            ) {
+              navigate(`/live-events/${sessionId}/prepare`, { replace: true });
+              return;
+            }
+          }
+        }
+
         setSession(sessionData);
 
         // Load roster members from targeted classes (legacy classId OR universal classIds),

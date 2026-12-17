@@ -30,6 +30,7 @@ import type {
   CivicTaxStatus,
 } from '../types/mstCivicEconomy';
 import { createPPLedgerEntryCivic } from './assessmentGoalsFirestore';
+import { recordPPChange } from './ppLedgerService';
 
 const TAX_SETTINGS = 'mstCivicTaxSettings';
 const ROLES = 'mstCivicRoleAssignments';
@@ -257,14 +258,29 @@ export async function runWeeklyTaxCollection(options?: {
     });
 
     const status = statusBox.v;
+    const runAt = Timestamp.now();
 
+    // Profile / PP history: deducted students get a trail with remaining balance after tax.
     if (finalTax > 0 && collected > 0) {
-      await createPPLedgerEntryCivic(
-        s.id,
-        -collected,
-        `Weekly civic tax (${weekId}) — ${status === 'paid' ? 'paid in full' : 'partial toward default'}`,
-        weekId
-      );
+      const notes = [
+        `Weekly civic tax (${weekId})`,
+        status === 'paid' ? 'paid in full' : status === 'defaulted' ? 'defaulted' : status,
+        `owed ${finalTax} PP`,
+        `collected ${collected} PP`,
+        `remaining ${ppAfter} PP`,
+      ].join(' — ');
+      try {
+        await recordPPChange({
+          studentId: s.id,
+          amount: -collected,
+          sourceType: 'civicEconomy',
+          sourceId: `tax:${weekId}`,
+          notes,
+        });
+      } catch (e) {
+        console.warn('[civicEconomy] recordPPChange failed; falling back', e);
+        await createPPLedgerEntryCivic(s.id, -collected, notes, weekId);
+      }
     }
 
     const ledgerId = `${weekId}_${s.id}`;
@@ -274,13 +290,15 @@ export async function runWeeklyTaxCollection(options?: {
       baseTax: base,
       roleDiscount: discount,
       finalTaxOwed: finalTax,
+      amountCollected: collected,
       ppBalanceBefore: ppBefore,
       ppBalanceAfter: ppAfter,
       status,
-      paidAt: status === 'paid' || collected > 0 ? Timestamp.now() : null,
-      defaultedAt: status === 'defaulted' ? Timestamp.now() : null,
+      paidAt: status === 'paid' || collected > 0 ? runAt : null,
+      defaultedAt: status === 'defaulted' ? runAt : null,
       weekId,
       nextTaxDate: nextTax,
+      runAt,
     };
     await setDoc(doc(db, LEDGER, ledgerId), {
       ...entry,
@@ -459,8 +477,26 @@ export async function manualCollectTax(
     if (vSnap.exists()) tx.update(vaultRef, { currentPP: ppAfter });
     if (stSnap.exists()) tx.update(studentRef, { powerPoints: ppAfter });
   });
+  const runAt = Timestamp.now();
   if (collected > 0) {
-    await createPPLedgerEntryCivic(studentId, -collected, `Manual civic tax collection (${weekId})`, weekId);
+    const notes = [
+      `Manual civic tax collection (${weekId})`,
+      `owed ${finalTax} PP`,
+      `collected ${collected} PP`,
+      `remaining ${ppAfter} PP`,
+    ].join(' — ');
+    try {
+      await recordPPChange({
+        studentId,
+        amount: -collected,
+        sourceType: 'civicEconomy',
+        sourceId: `tax-manual:${weekId}`,
+        notes,
+      });
+    } catch (e) {
+      console.warn('[civicEconomy] recordPPChange failed; falling back', e);
+      await createPPLedgerEntryCivic(studentId, -collected, notes, weekId);
+    }
   }
   const id = `${weekId}_${studentId}`;
   await setDoc(
@@ -472,11 +508,13 @@ export async function manualCollectTax(
       baseTax: base,
       roleDiscount: discount,
       finalTaxOwed: finalTax,
+      amountCollected: collected,
       ppBalanceBefore: ppBefore,
       ppBalanceAfter: ppAfter,
       status: collected >= finalTax ? 'paid' : 'unpaid',
       weekId,
       nextTaxDate: nextTaxCollectionMs(settings, Date.now()),
+      runAt,
       createdAt: serverTimestamp(),
     } as Record<string, unknown>,
     { merge: true }

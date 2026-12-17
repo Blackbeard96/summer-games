@@ -9,7 +9,6 @@ import {
   getClassroomIdsForEnrolledStudent,
   getLiveSessionSnapshotsForClassIds,
 } from '../utils/classroomQueries';
-import { resolvePlayerClassIdForLiveEvent } from '../utils/liveEventEligibility';
 
 interface InSessionRoom {
   id: string;
@@ -383,59 +382,58 @@ const InSessionNotification: React.FC = () => {
 
     setIsJoining(true);
     try {
-      // Get user data
-      const studentDoc = await getDoc(doc(db, 'students', currentUser.uid));
-      const userDoc = await getDoc(doc(db, 'users', currentUser.uid));
-      
-      const studentData = studentDoc.exists() ? studentDoc.data() : {};
-      const userData = userDoc.exists() ? userDoc.data() : {};
+      const [{ normalizePreEventPrepConfig, shouldShowPreEventPrepForEvent }, { buildAuthoritativeSessionPlayer, hasUserPreviouslyJoinedSession }] =
+        await Promise.all([
+          import('../types/liveEventPrep'),
+          import('../utils/vaultRestorationService'),
+        ]);
 
-      // Ensure displayName is always a valid string
-      const displayName = userData.displayName || studentData.displayName || currentUser.displayName || 'Unknown Player';
-      if (!displayName || typeof displayName !== 'string' || displayName.trim() === '') {
-        throw new Error('Invalid player name. Please update your profile.');
+      const latestSnap = await getDoc(doc(db, 'inSessionRooms', activeSession.id));
+      const latestData = latestSnap.exists() ? (latestSnap.data() as Record<string, unknown>) : {};
+      const isHost =
+        activeSession.hostUid === currentUser.uid || latestData.teacherId === currentUser.uid;
+      const alreadyIn = activeSession.players.some((p) => p.userId === currentUser.uid);
+      const hasPreviouslyJoined = alreadyIn
+        ? true
+        : await hasUserPreviouslyJoinedSession(activeSession.id, currentUser.uid, activeSession.players);
+      const prepConfig = normalizePreEventPrepConfig(
+        latestData.preEventPrepConfig,
+        typeof latestData.liveEventMode === 'string' ? latestData.liveEventMode : undefined
+      );
+
+      if (
+        shouldShowPreEventPrepForEvent(prepConfig, {
+          isHost,
+          isAlreadyInSession: alreadyIn,
+          hasPreviouslyJoined,
+        })
+      ) {
+        setActiveSession(null);
+        navigate(`/live-events/${activeSession.id}/prepare?mode=online`);
+        return;
       }
-
-      const plRaw = studentData.powerLevel;
-      const powerLevel =
-        typeof plRaw === 'number' && Number.isFinite(plRaw) ? Math.floor(plRaw) : null;
 
       const enrolledClassIds = await getClassroomIdsForEnrolledStudent(currentUser.uid).catch(
         () => [] as string[]
       );
-      const newPlayer = {
+      const newPlayer = await buildAuthoritativeSessionPlayer({
         userId: currentUser.uid,
-        displayName: displayName.trim(),
-        classId: resolvePlayerClassIdForLiveEvent(
-          enrolledClassIds,
-          activeSession,
-          studentData.classId || studentData.class || null
-        ),
-        photoURL: userData.photoURL || studentData.photoURL || currentUser.photoURL,
-        level: studentData.level || 1,
-        powerLevel,
-        powerPoints: studentData.powerPoints || 0,
-        participationCount: 0,
-        movesEarned: 0
-      };
-
-      // Validate player data before attempting join
-      if (!newPlayer.userId || typeof newPlayer.userId !== 'string') {
-        throw new Error('Invalid user ID. Please log in again.');
-      }
+        session: {
+          classId: activeSession.classId,
+          classIds: activeSession.classIds,
+          inviteAllClasses: activeSession.inviteAllClasses,
+          eventType: activeSession.eventType,
+          hostUid: activeSession.hostUid,
+          teacherId: typeof latestData.teacherId === 'string' ? latestData.teacherId : undefined,
+        },
+        userClassrooms: enrolledClassIds,
+        fallbackDisplayName: currentUser.displayName,
+        fallbackPhotoURL: currentUser.photoURL,
+        participationMode: 'online',
+      });
 
       // Use session service to join (idempotent)
       const { joinSession } = await import('../utils/inSessionService');
-      
-      console.log('[InSessionNotification] Attempting to join session:', {
-        sessionId: activeSession.id,
-        playerId: newPlayer.userId,
-        playerName: newPlayer.displayName,
-        sessionStatus: activeSession.status,
-        playerLevel: newPlayer.level,
-        playerPP: newPlayer.powerPoints
-      });
-      
       const result = await joinSession(activeSession.id, newPlayer);
       
       if (result.success) {

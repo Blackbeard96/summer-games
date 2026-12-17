@@ -64,6 +64,37 @@ export interface LiveEventOverviewMetrics {
   weakestSkillId?: string;
   weakestSkillName?: string;
   weakestSkillAccuracy?: number;
+
+  /** Class Flow: distinct sprints that ran in the event. */
+  classFlowSprintsRun?: number;
+  /** Class Flow: sprints that closed / had approvals or rewards. */
+  classFlowSprintsCompleted?: number;
+  /** Class Flow: required work items attached across sprints. */
+  classFlowWorkAssigned?: number;
+  /** Class Flow: approved submission count. */
+  classFlowWorkApprovals?: number;
+  /** Class Flow: unique students with approved / completed sprint work. */
+  classFlowStudentsApproved?: number;
+  /** Class Flow: display names of students who were approved. */
+  classFlowApprovedPlayerNames?: string[];
+
+  /** Exam: lowest score % among scored participants. */
+  examScoreMin?: number;
+  /** Exam: highest score % among scored participants. */
+  examScoreMax?: number;
+  /** Exam: display label for score range (e.g. "62% – 94%"). */
+  examScoreRangeLabel?: string;
+  /** Exam: mastery bar used for this report (default 85). */
+  examMasteryThreshold?: number;
+  /** Exam: students at or above mastery. */
+  examMasteryCount?: number;
+  examMasteryRate?: number;
+  examMasteryPlayerNames?: string[];
+  /** Exam: passing bar (default 70, or from exam settings). */
+  examPassThreshold?: number;
+  examPassCount?: number;
+  /** Exam: % of scored students at or above the pass threshold. */
+  examPassRate?: number;
 }
 
 export interface LiveEventSkillAggregate {
@@ -137,6 +168,19 @@ export interface LiveEventSessionRecord {
   teamAnalytics?: LiveEventTeamAggregate[];
 
   insights?: string[];
+  /**
+   * Class Flow sprint breakdown (titles, work assigned, who was approved).
+   * Stored on the history session so Tracking can render without re-reading the room.
+   */
+  classFlowSprints?: Array<{
+    sprintId: string;
+    title: string;
+    status: string;
+    workAssigned: number;
+    workTitles: string[];
+    approvedPlayerNames: string[];
+    completed: boolean;
+  }>;
   timelinePreview?: LiveEventTimelineEntry[];
   timelineCount?: number;
 
@@ -210,6 +254,20 @@ export interface LiveEventParticipantRecord {
 
   completedEvent?: boolean;
   leftEarly?: boolean;
+
+  /** Class Flow: required work items available in the event's sprints. */
+  classFlowWorkAssigned?: number;
+  /** Class Flow: approved submissions for this player. */
+  classFlowWorkApproved?: number;
+  /** Class Flow: player had approved work or sprint rewards. */
+  classFlowApproved?: boolean;
+  /** Class Flow: sprints this player completed (approved / rewarded). */
+  classFlowSprintsCompleted?: number;
+
+  /** Exam: percent score used for range / mastery / pass. */
+  examScorePercent?: number;
+  /** Exam: score ≥ mastery threshold (default 85%). */
+  examReachedMastery?: boolean;
 
   skillResults?: LiveEventSkillAggregate[];
   rewardsAudit?: {

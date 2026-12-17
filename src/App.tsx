@@ -174,6 +174,7 @@ const LiveEvents = withRouteSplitting(() => import('./pages/LiveEvents'));
 const InSessionRoom = withRouteSplitting(() => import('./components/InSessionRoom'));
 const InSessionCreate = withRouteSplitting(() => import('./components/InSessionCreate'));
 const InSessionBattleView = withRouteSplitting(() => import('./components/InSessionBattleView'));
+const LiveEventPrepScreen = withRouteSplitting(() => import('./components/liveEvent/LiveEventPrepScreen'));
 const AssessmentGoalsStudent = withRouteSplitting(() => import('./components/AssessmentGoalsStudent'));
 const WeeklyGoalsPage = withRouteSplitting(() => import('./pages/WeeklyGoalsPage'));
 const WorkBoardPage = withRouteSplitting(() => import('./pages/WorkBoardPage'));
@@ -717,6 +718,11 @@ const AppContent = () => {
             <Route path="/live-events" element={
               <ProtectedRoute user={true}>
                 <LiveEvents />
+              </ProtectedRoute>
+            } />
+            <Route path="/live-events/:eventId/prepare" element={
+              <ProtectedRoute user={true}>
+                <LiveEventPrepScreen />
               </ProtectedRoute>
             } />
             <Route path="/live-events/:eventId" element={

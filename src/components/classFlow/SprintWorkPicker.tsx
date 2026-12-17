@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { collection, getDocs } from 'firebase/firestore';
+import { db } from '../../firebase';
 import type { CfSprintAssignment, CfSubmissionMethod, CfWorkAssignment, CfWorkType } from '../../types/classFlowWork';
 import { CF_METHOD_LABELS, CF_SUBMISSION_METHODS, imageField, toSprintAssignment, withImage } from '../../utils/classFlowConfig';
-import { saveWorkAssignment, subscribeWorkLibrary } from '../../utils/classFlowWorkService';
+import { copyWorkAssignmentToClasses, saveWorkAssignment, subscribeWorkLibrary } from '../../utils/classFlowWorkService';
 import CfImageField from './CfImageField';
 import './classFlow.css';
 
@@ -35,6 +37,8 @@ interface NewWork {
   methods: CfSubmissionMethod[];
   isExtraCredit: boolean;
   saveToLibrary: boolean;
+  /** Other classroom ids to receive a Work Library copy. */
+  copyToClassIds: string[];
   imageUrl?: string;
 }
 
@@ -48,6 +52,7 @@ const EMPTY_NEW: NewWork = {
   methods: ['confirm'],
   isExtraCredit: false,
   saveToLibrary: true,
+  copyToClassIds: [],
 };
 
 /** Attach library work or create new work inside a sprint. Points here apply to this sprint only. */
@@ -58,6 +63,7 @@ const SprintWorkPicker: React.FC<Props> = ({ assignments, onChange, actorUid, cl
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState<NewWork>(EMPTY_NEW);
   const [saving, setSaving] = useState(false);
+  const [classrooms, setClassrooms] = useState<Array<{ id: string; name: string }>>([]);
 
   useEffect(
     () =>
@@ -74,6 +80,36 @@ const SprintWorkPicker: React.FC<Props> = ({ assignments, onChange, actorUid, cl
     []
   );
 
+  useEffect(() => {
+    if (!creating) return;
+    let cancelled = false;
+    void getDocs(collection(db, 'classrooms'))
+      .then((snap) => {
+        if (cancelled) return;
+        const rows = snap.docs
+          .map((d) => {
+            const data = d.data() as { name?: string; className?: string };
+            return {
+              id: d.id,
+              name: String(data.name || data.className || d.id).trim() || d.id,
+            };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name));
+        setClassrooms(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setClassrooms([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [creating]);
+
+  const otherClassrooms = useMemo(
+    () => classrooms.filter((c) => !classId || c.id !== classId),
+    [classrooms, classId]
+  );
+
   const available = useMemo(
     () =>
       library.filter(
@@ -87,6 +123,15 @@ const SprintWorkPicker: React.FC<Props> = ({ assignments, onChange, actorUid, cl
 
   const patchAt = (i: number, p: Partial<CfSprintAssignment>) =>
     onChange(assignments.map((a, j) => (j === i ? { ...a, ...p } : a)));
+
+  const toggleCopyClass = (id: string) => {
+    setDraft((d) => ({
+      ...d,
+      copyToClassIds: d.copyToClassIds.includes(id)
+        ? d.copyToClassIds.filter((x) => x !== id)
+        : [...d.copyToClassIds, id],
+    }));
+  };
 
   const create = async () => {
     const title = draft.title.trim();
@@ -111,11 +156,31 @@ const SprintWorkPicker: React.FC<Props> = ({ assignments, onChange, actorUid, cl
       ...imageField(draft.imageUrl),
     };
     let id = `adhoc_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-    if (draft.saveToLibrary) {
+    // Library save for this class when requested, or when copying so this class keeps a matching entry.
+    if (draft.saveToLibrary || (draft.copyToClassIds.length > 0 && classId)) {
       const res = await saveWorkAssignment(base, actorUid);
       if (res.ok && res.value) id = res.value;
-      else onMessage?.('Added to this sprint only — saving to the Work Library needs an admin account.', true);
+      else if (draft.saveToLibrary) {
+        onMessage?.('Added to this sprint only — saving to the Work Library needs an admin account.', true);
+      }
     }
+
+    const copyIds = draft.copyToClassIds.filter((cid) => cid && cid !== classId);
+    if (copyIds.length) {
+      const { classId: _skip, ...withoutClass } = base;
+      const copyRes = await copyWorkAssignmentToClasses(withoutClass, copyIds, actorUid);
+      if (!copyRes.ok) {
+        const copyError =
+          'error' in copyRes && typeof copyRes.error === 'string'
+            ? copyRes.error
+            : 'Could not copy to other classes — Work Library write needs an admin account.';
+        onMessage?.(copyError, true);
+      } else {
+        const n = copyRes.value?.saved ?? copyIds.length;
+        onMessage?.(`Copied to ${n} other class librar${n === 1 ? 'y' : 'ies'}.`, false);
+      }
+    }
+
     onChange([...assignments, toSprintAssignment({ ...base, id, createdBy: actorUid })]);
     setSaving(false);
     setDraft(EMPTY_NEW);
@@ -271,6 +336,62 @@ const SprintWorkPicker: React.FC<Props> = ({ assignments, onChange, actorUid, cl
               {saving ? 'Adding…' : 'Add to sprint'}
             </button>
           </div>
+          {otherClassrooms.length > 0 && (
+            <div
+              style={{
+                borderTop: '1px solid rgba(201, 162, 39, 0.25)',
+                paddingTop: 8,
+                display: 'grid',
+                gap: 6,
+              }}
+            >
+              <div className="cf-stat-label">Copy to other classes</div>
+              <div className="cf-sub" style={{ fontSize: 12 }}>
+                Saves a Work Library copy for each selected class so those rooms can attach the same work.
+                {draft.copyToClassIds.length > 0 && !draft.saveToLibrary
+                  ? ' (Also saves a library entry for this class when copying.)'
+                  : ''}
+              </div>
+              <div className="cf-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                <button
+                  type="button"
+                  className="cf-btn cf-btn--ghost"
+                  style={{ fontSize: 12 }}
+                  onClick={() =>
+                    setDraft((d) => ({
+                      ...d,
+                      copyToClassIds:
+                        d.copyToClassIds.length === otherClassrooms.length
+                          ? []
+                          : otherClassrooms.map((c) => c.id),
+                    }))
+                  }
+                >
+                  {draft.copyToClassIds.length === otherClassrooms.length ? 'Clear all' : 'Select all'}
+                </button>
+              </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
+                  gap: 4,
+                  maxHeight: 140,
+                  overflowY: 'auto',
+                }}
+              >
+                {otherClassrooms.map((c) => (
+                  <label key={c.id} className="cf-check" style={{ fontSize: 12 }}>
+                    <input
+                      type="checkbox"
+                      checked={draft.copyToClassIds.includes(c.id)}
+                      onChange={() => toggleCopyClass(c.id)}
+                    />
+                    {c.name}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

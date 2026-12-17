@@ -38,6 +38,7 @@ const SOURCE_LABELS: Record<PPLedgerSourceType, string> = {
   skillUpgrade: 'Skill Upgrade',
   battlePass: 'Battle Pass',
   classSkill: 'Class Skill',
+  vaultRestoration: 'Vault Restoration',
   other: 'Other',
 };
 

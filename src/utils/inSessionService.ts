@@ -27,6 +27,7 @@ import { mstLiveLog, mstLiveError } from './mstLiveDebug';
 import { isUserAdmin } from './roleManagement';
 import { ensurePlayerStatsIfMissing, finalizeSessionStats, LIVE_EVENT_PP_BASE_PER_ELIMINATION, LIVE_EVENT_PP_PER_PARTICIPATION_POINT } from './inSessionStatsService';
 import { recordLiveEventParticipationForPlayer } from './weeklyGoalsService';
+import { defaultPreEventPrepConfig, type PreEventPrepConfig } from '../types/liveEventPrep';
 
 export interface SessionPlayer {
   userId: string;
@@ -86,6 +87,8 @@ export interface InSessionRoom {
   /** Goal setting mode: linked assessment for in-room goal forms. */
   goalSettingAssessmentId?: string;
   goalSettingPrompt?: string | null;
+  /** Facilitator-controlled Pre-Event Preparation & Vault Restoration settings. */
+  preEventPrepConfig?: PreEventPrepConfig;
 }
 
 /**
@@ -176,6 +179,7 @@ export async function createSession(
       liveEventMode: 'class_flow' as const,
       goalLinkingEnabled: true,
       energyTypeAwarded: 'physical',
+      preEventPrepConfig: defaultPreEventPrepConfig('class_flow'),
       players: [hostPlayer] as SessionPlayer[],
       battleLog: [
         `🎉 Live Event is now active for ${className || 'this class'}! Join the battle in the arena.`,

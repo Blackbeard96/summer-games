@@ -510,6 +510,7 @@ const ClassroomManagement: React.FC = () => {
         mode: 'in_session' as const,
         liveEventMode: 'class_flow' as const,
         goalLinkingEnabled: true,
+        preEventPrepConfig: (await import('../types/liveEventPrep')).defaultPreEventPrepConfig('class_flow'),
         energyTypeAwarded: 'physical',
         players: [
           {

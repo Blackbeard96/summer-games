@@ -131,6 +131,32 @@ export async function saveWorkAssignment(
   }
 }
 
+/**
+ * Save the same Work Library definition for additional classes (separate docs per classId).
+ * Skips empty / duplicate class ids. Does not attach work to a sprint.
+ */
+export async function copyWorkAssignmentToClasses(
+  item: Omit<CfWorkAssignment, 'id' | 'createdAt' | 'updatedAt' | 'createdBy' | 'classId'>,
+  classIds: string[],
+  actingUid: string
+): Promise<Result<{ saved: number; failed: number }>> {
+  const unique = Array.from(
+    new Set(classIds.map((id) => (typeof id === 'string' ? id.trim() : '')).filter(Boolean))
+  );
+  if (!unique.length) return { ok: true, value: { saved: 0, failed: 0 } };
+  let saved = 0;
+  let failed = 0;
+  for (const classId of unique) {
+    const res = await saveWorkAssignment({ ...item, classId, status: item.status || 'active' }, actingUid);
+    if (res.ok) saved += 1;
+    else failed += 1;
+  }
+  if (failed > 0) {
+    return { ok: false, error: `Copied to ${saved} class(es); failed for ${failed}` };
+  }
+  return { ok: true, value: { saved, failed } };
+}
+
 export async function setWorkAssignmentStatus(id: string, status: CfAssignmentStatus): Promise<Result> {
   try {
     await updateDoc(doc(db, 'classFlowWorkLibrary', id), { status, updatedAt: serverTimestamp() });

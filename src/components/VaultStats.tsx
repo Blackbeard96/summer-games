@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { useBattle } from '../context/BattleContext';
 import { getActivePPBoost, getPPBoostStatus } from '../utils/ppBoost';
 import { parseFirestoreDate, vaultHealthCooldownEnd } from '../utils/vaultDisplayNormalize';
+import { VAULT_SHIELD_QUICK_ACTIONS } from '../utils/vaultRestorationService';
 import '../styles/mst-vault.css';
 
 interface VaultStatsProps {
@@ -651,14 +652,7 @@ const VaultStats: React.FC<VaultStatsProps> = ({
           Convert your Power Points into Shields to increase your Vault&apos;s protection.
         </p>
         <div className="mst-vault-qa-grid">
-          {[
-            { amount: 5, cost: 5 },
-            { amount: 10, cost: 10 },
-            { amount: 25, cost: 25 },
-            { amount: 50, cost: 50 },
-            { amount: 100, cost: 100 },
-            { amount: 1000, cost: 1000 },
-          ].map(({ amount, cost }) => (
+          {VAULT_SHIELD_QUICK_ACTIONS.map(({ amount, cost }) => (
             <button
               key={amount}
               type="button"

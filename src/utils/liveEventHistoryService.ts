@@ -46,6 +46,17 @@ import {
   liveRowPointsPossible,
   liveSessionServedPointsPossible,
 } from './quizMatching';
+import {
+  applyClassFlowMetricsToOverview,
+  applyClassFlowMetricsToParticipants,
+  loadClassFlowHistoryMetrics,
+} from './liveEventClassFlowHistory';
+import {
+  applyExamMasteryFlagToParticipants,
+  applyExamScoreMetricsToOverview,
+  computeExamScoreMetrics,
+  resolveExamPassThreshold,
+} from './liveEventExamHistoryMetrics';
 
 const COLLECTION = 'liveEventSessions';
 const HIGH_MISS_MIN_RESPONSES = 8;
@@ -574,6 +585,56 @@ export function buildLiveEventInsights(
       insights.push(`Players used ${o.totalMovesUsed} battle moves with ${o.totalEliminations ?? 0} eliminations.`);
     }
   }
+  if (record.eventType === 'class_flow' || typeof o.classFlowSprintsRun === 'number') {
+    if (typeof o.classFlowSprintsCompleted === 'number' && typeof o.classFlowSprintsRun === 'number') {
+      insights.push(
+        `${o.classFlowSprintsCompleted} of ${o.classFlowSprintsRun} sprint${o.classFlowSprintsRun === 1 ? '' : 's'} completed.`
+      );
+    }
+    if (typeof o.classFlowWorkAssigned === 'number') {
+      insights.push(
+        `${o.classFlowWorkAssigned} work item${o.classFlowWorkAssigned === 1 ? '' : 's'} assigned across Class Flow sprints` +
+          (typeof o.classFlowWorkApprovals === 'number'
+            ? ` · ${o.classFlowWorkApprovals} approval${o.classFlowWorkApprovals === 1 ? '' : 's'}.`
+            : '.')
+      );
+    }
+    if (typeof o.classFlowStudentsApproved === 'number') {
+      const names = (o.classFlowApprovedPlayerNames || []).slice(0, 8);
+      const extra =
+        (o.classFlowApprovedPlayerNames || []).length > names.length
+          ? ` (+${(o.classFlowApprovedPlayerNames || []).length - names.length} more)`
+          : '';
+      insights.push(
+        `${o.classFlowStudentsApproved} student${o.classFlowStudentsApproved === 1 ? '' : 's'} completed / approved` +
+          (names.length ? `: ${names.join(', ')}${extra}.` : '.')
+      );
+    }
+  }
+  if (record.eventType === 'exam' || typeof o.examPassRate === 'number' || typeof o.examScoreMin === 'number') {
+    if (o.examScoreRangeLabel) {
+      insights.push(`Score range: ${o.examScoreRangeLabel}.`);
+    }
+    if (typeof o.examPassRate === 'number') {
+      insights.push(
+        `Class pass rate: ${o.examPassRate}%` +
+          (typeof o.examPassThreshold === 'number' ? ` (≥${o.examPassThreshold}%)` : '') +
+          (typeof o.examPassCount === 'number' ? ` · ${o.examPassCount} passed.` : '.')
+      );
+    }
+    if (typeof o.examMasteryCount === 'number') {
+      const threshold = o.examMasteryThreshold ?? 85;
+      const names = (o.examMasteryPlayerNames || []).slice(0, 8);
+      const extra =
+        (o.examMasteryPlayerNames || []).length > names.length
+          ? ` (+${(o.examMasteryPlayerNames || []).length - names.length} more)`
+          : '';
+      insights.push(
+        `${o.examMasteryCount} player${o.examMasteryCount === 1 ? '' : 's'} reached mastery (≥${threshold}%)` +
+          (names.length ? `: ${names.join(', ')}${extra}.` : '.')
+      );
+    }
+  }
   if (typeof o.disconnectEvents === 'number' && o.disconnectEvents > 0) {
     insights.push(
       `${o.disconnectEvents} disconnect events affected ${o.affectedPlayersByDisconnect ?? 0} players.`
@@ -712,7 +773,7 @@ export async function archiveLiveEventExam(
   const playerById = new Map(players.map((p) => [p.userId || '', p]));
 
   const bankById = new Map(bank.map((q) => [q.id, q]));
-  const participants: LiveEventParticipantRecord[] = progress.map((p) => {
+  let participants: LiveEventParticipantRecord[] = progress.map((p) => {
     const player = playerById.get(p.playerId);
     const pointsEarned = (p.answers || []).reduce(
       (sum, a) => sum + answerPointsEarned(a, bankById.get(a.questionId)),
@@ -749,7 +810,7 @@ export async function archiveLiveEventExam(
 
   const classIds = roomClassIds(room);
   const assignedCount = await countAssignedStudents(classIds);
-  const overview = buildOverview(
+  let overview = buildOverview(
     participants,
     { stats: {} } as unknown as SessionSummary,
     skills,
@@ -758,6 +819,15 @@ export async function archiveLiveEventExam(
   );
   overview.questionCount = totalQuestions || undefined;
   overview.studentsLeftEarly = participants.filter((p) => p.leftEarly).length || undefined;
+
+  const passThreshold = resolveExamPassThreshold(
+    (room.examSettings as Record<string, unknown> | null | undefined) || null
+  );
+  const examMetrics = computeExamScoreMetrics(participants, { passThreshold });
+  if (examMetrics) {
+    overview = applyExamScoreMetricsToOverview(overview, examMetrics);
+    participants = applyExamMasteryFlagToParticipants(participants, examMetrics.masteryThreshold);
+  }
 
   const submittedMs = progress.map((p) => toMs(p.submittedAt)).filter((v): v is number => v != null);
   const endedMs = submittedMs.length ? Math.max(...submittedMs) : toMs(room.endedAt);
@@ -869,16 +939,36 @@ export async function archiveLiveEventSession(
     const questionTotal = quizSession
       ? liveSessionServedPointsPossible(quizSession, new Map(bank.map((q) => [q.id, q])))
       : 0;
-    const participants = buildParticipantRecords(summary, quizSession, room, eventType, questionTotal);
+    let participants = buildParticipantRecords(summary, quizSession, room, eventType, questionTotal);
     const { questions, skills } = await buildQuestionAndSkillAnalytics(
       quizSession,
       participants.length,
       quizSession?.quizId ? bank : undefined
     );
 
-    const overview = buildOverview(participants, summary, skills, eventType, assignedCount);
+    let overview = buildOverview(participants, summary, skills, eventType, assignedCount);
     if (quizSession?.questionOrder?.length) {
       overview.questionCount = quizSession.questionOrder.length;
+    }
+
+    let classFlowSprints: LiveEventSessionRecord['classFlowSprints'];
+    try {
+      const cfMetrics = await loadClassFlowHistoryMetrics(sessionId, room);
+      if (cfMetrics) {
+        overview = applyClassFlowMetricsToOverview(overview, cfMetrics);
+        participants = applyClassFlowMetricsToParticipants(participants, cfMetrics);
+        classFlowSprints = cfMetrics.sprints.map((s) => ({
+          sprintId: s.sprintId,
+          title: s.title,
+          status: s.status,
+          workAssigned: s.workAssigned,
+          workTitles: s.workTitles,
+          approvedPlayerNames: s.approvedPlayerNames,
+          completed: s.completed,
+        }));
+      }
+    } catch (e) {
+      console.warn('[liveEventHistory] class flow metrics failed (non-fatal)', e);
     }
 
     const startedAtMs = toMs(summary.startedAt) ?? toMs(room.startedAt) ?? toMs(room.createdAt);
@@ -922,6 +1012,7 @@ export async function archiveLiveEventSession(
       overview,
       skillPerformance: skills.length ? skills : undefined,
       moveUsage: moveUsage.length ? moveUsage : undefined,
+      classFlowSprints,
       insights: [],
       timelinePreview,
       timelineCount: timeline.length,
@@ -1002,6 +1093,162 @@ export async function archiveLiveEventSession(
     console.error('[liveEventHistory] archiveLiveEventSession failed', e);
     return null;
   }
+}
+
+/**
+ * Backfill exam score range / mastery / pass rate onto an existing history session
+ * from stored participant accuracy. Safe to call when opening Tracking detail.
+ */
+export async function enrichExamHistoryMetrics(
+  historySessionId: string
+): Promise<LiveEventSessionRecord | null> {
+  const snap = await getDoc(sessionRef(historySessionId));
+  if (!snap.exists()) return null;
+  const existing = { eventSessionId: snap.id, ...snap.data() } as LiveEventSessionRecord;
+  if (existing.eventType !== 'exam') return existing;
+  if (
+    typeof existing.overview?.examPassRate === 'number' &&
+    typeof existing.overview?.examScoreMin === 'number' &&
+    Array.isArray(existing.overview?.examMasteryPlayerNames)
+  ) {
+    return existing;
+  }
+
+  const partSnap = await getDocs(participantsCol(historySessionId));
+  let participants = partSnap.docs.map(
+    (d) => ({ userId: d.id, ...d.data() }) as LiveEventParticipantRecord
+  );
+  const passThreshold =
+    existing.overview?.examPassThreshold ??
+    resolveExamPassThreshold(
+      (existing.settingsSnapshot?.examSettings as Record<string, unknown> | undefined) || null
+    );
+  const metrics = computeExamScoreMetrics(participants, { passThreshold });
+  if (!metrics) return existing;
+
+  const overview = applyExamScoreMetricsToOverview(existing.overview || {}, metrics);
+  participants = applyExamMasteryFlagToParticipants(participants, metrics.masteryThreshold);
+  const insights = buildLiveEventInsights(
+    { overview, eventType: existing.eventType, participantCount: existing.participantCount },
+    [],
+    existing.skillPerformance || []
+  );
+
+  await updateDoc(sessionRef(historySessionId), {
+    overview,
+    insights,
+    updatedAt: serverTimestamp(),
+  });
+
+  let batch = writeBatch(db);
+  let ops = 0;
+  for (const p of participants) {
+    if (p.examReachedMastery == null && p.examScorePercent == null) continue;
+    batch.set(
+      doc(participantsCol(historySessionId), p.userId),
+      stripUndefined({
+        examReachedMastery: p.examReachedMastery,
+        examScorePercent: p.examScorePercent,
+      } as unknown as DocumentData),
+      { merge: true }
+    );
+    ops += 1;
+    if (ops >= BATCH_LIMIT) {
+      await batch.commit();
+      batch = writeBatch(db);
+      ops = 0;
+    }
+  }
+  if (ops > 0) await batch.commit();
+
+  return { ...existing, overview, insights };
+}
+
+/**
+ * Backfill Class Flow sprint/work/approval metrics onto an existing history session
+ * (and participant docs) from the live room. Safe to call when opening Tracking detail.
+ */
+export async function enrichClassFlowHistoryFromRoom(
+  historySessionId: string
+): Promise<LiveEventSessionRecord | null> {
+  const snap = await getDoc(sessionRef(historySessionId));
+  if (!snap.exists()) return null;
+  const existing = { eventSessionId: snap.id, ...snap.data() } as LiveEventSessionRecord;
+  if (existing.eventType !== 'class_flow' && existing.eventType !== 'neutral_flow') {
+    return existing;
+  }
+  if (
+    typeof existing.overview?.classFlowSprintsCompleted === 'number' &&
+    Array.isArray(existing.classFlowSprints) &&
+    existing.classFlowSprints.length > 0
+  ) {
+    return existing;
+  }
+
+  const roomId = existing.sourceRoomId || historySessionId;
+  const roomSnap = await getDoc(doc(db, 'inSessionRooms', roomId));
+  if (!roomSnap.exists()) return existing;
+  const room = roomSnap.data() as Record<string, unknown>;
+  const metrics = await loadClassFlowHistoryMetrics(roomId, room);
+  if (!metrics) return existing;
+
+  const overview = applyClassFlowMetricsToOverview(existing.overview || {}, metrics);
+  const classFlowSprints = metrics.sprints.map((s) => ({
+    sprintId: s.sprintId,
+    title: s.title,
+    status: s.status,
+    workAssigned: s.workAssigned,
+    workTitles: s.workTitles,
+    approvedPlayerNames: s.approvedPlayerNames,
+    completed: s.completed,
+  }));
+  const insights = buildLiveEventInsights(
+    { overview, eventType: existing.eventType, participantCount: existing.participantCount },
+    [],
+    existing.skillPerformance || []
+  );
+
+  await updateDoc(sessionRef(historySessionId), {
+    overview,
+    classFlowSprints,
+    insights,
+    updatedAt: serverTimestamp(),
+  });
+
+  const partSnap = await getDocs(participantsCol(historySessionId));
+  const current = partSnap.docs.map(
+    (d) => ({ userId: d.id, ...d.data() }) as LiveEventParticipantRecord
+  );
+  const next = applyClassFlowMetricsToParticipants(current, metrics);
+  let batch = writeBatch(db);
+  let ops = 0;
+  for (const p of next) {
+    if (!p.classFlowApproved && p.classFlowWorkApproved == null) continue;
+    batch.set(
+      doc(participantsCol(historySessionId), p.userId),
+      stripUndefined({
+        classFlowWorkAssigned: p.classFlowWorkAssigned,
+        classFlowWorkApproved: p.classFlowWorkApproved,
+        classFlowApproved: p.classFlowApproved,
+        classFlowSprintsCompleted: p.classFlowSprintsCompleted,
+      } as unknown as DocumentData),
+      { merge: true }
+    );
+    ops += 1;
+    if (ops >= BATCH_LIMIT) {
+      await batch.commit();
+      batch = writeBatch(db);
+      ops = 0;
+    }
+  }
+  if (ops > 0) await batch.commit();
+
+  return {
+    ...existing,
+    overview,
+    classFlowSprints,
+    insights,
+  };
 }
 
 /**

@@ -1,17 +1,24 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { doc, getDoc, Timestamp } from 'firebase/firestore';
+import { Timestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 import { canHostSession, isGlobalHost, joinSession } from '../utils/inSessionService';
 import { getClassroomIdsForEnrolledStudent, getVisibleLiveEventsForUser } from '../utils/classroomQueries';
 import {
   canUserJoinLiveEvent,
   normalizeLiveEventEligibility,
-  resolvePlayerClassIdForLiveEvent,
 } from '../utils/liveEventEligibility';
 import { battleEnergyDisplayLabel, inferEnergyTypeForLiveEvent } from '../constants/energyTypes';
 import { isUserAdmin } from '../utils/roleManagement';
+import {
+  normalizePreEventPrepConfig,
+  shouldShowPreEventPrepForEvent,
+} from '../types/liveEventPrep';
+import {
+  buildAuthoritativeSessionPlayer,
+  hasUserPreviouslyJoinedSession,
+} from '../utils/vaultRestorationService';
 
 interface LiveEvent {
   id: string;
@@ -25,6 +32,7 @@ interface LiveEvent {
   /** Season 1 live mode — absent on legacy rooms (treat as quiz). */
   liveEventMode?: string;
   goalLinkingEnabled?: boolean;
+  preEventPrepConfig?: unknown;
   energyType?: string;
   energyTypeAwarded?: string;
   neutralFlowEnergyType?: string;
@@ -163,6 +171,7 @@ const LiveEvents: React.FC = () => {
           hostUid: data.hostUid || data.teacherId,
           liveEventMode: data.liveEventMode,
           goalLinkingEnabled: data.goalLinkingEnabled,
+          preEventPrepConfig: data.preEventPrepConfig,
           energyType: data.energyType,
           energyTypeAwarded: data.energyTypeAwarded,
           neutralFlowEnergyType: data.neutralFlowEnergyType,
@@ -213,60 +222,44 @@ const LiveEvents: React.FC = () => {
     setJoiningEventId(event.id);
 
     try {
-      // Get user data
-      const studentDoc = await getDoc(doc(db, 'students', currentUser.uid));
-      const userDoc = await getDoc(doc(db, 'users', currentUser.uid));
-
-      const studentData = studentDoc.exists() ? studentDoc.data() : {};
-      const userData = userDoc.exists() ? userDoc.data() : {};
-
-      // Ensure displayName is always a valid string
-      const displayName = userData.displayName || studentData.displayName || currentUser.displayName || 'Unknown Player';
-      if (!displayName || typeof displayName !== 'string' || displayName.trim() === '') {
-        throw new Error('Invalid player name. Please update your profile.');
-      }
-
       const isHostOfEvent =
         event.hostUid === currentUser.uid ||
         (event as { teacherId?: string }).teacherId === currentUser.uid;
-
-      const newPlayer = {
-        userId: currentUser.uid,
-        displayName: displayName.trim(),
-        classId: isHostOfEvent
-          ? null
-          : resolvePlayerClassIdForLiveEvent(
-              userClassrooms,
-              event,
-              studentData.classId || studentData.class || null
-            ),
-        photoURL: userData.photoURL || studentData.photoURL || currentUser.photoURL,
-        level: studentData.level || 1,
-        powerPoints: studentData.powerPoints || 0,
-        participationCount: 0,
-        movesEarned: isHostOfEvent ? 5 : 0,
-        ...(isHostOfEvent ? { isTeacher: true } : {}),
-      };
-
-      // Validate player data before attempting join
-      if (!newPlayer.userId || typeof newPlayer.userId !== 'string') {
-        throw new Error('Invalid user ID. Please log in again.');
-      }
-
-      console.log('[LiveEvents] Attempting to join session:', {
-        sessionId: event.id,
-        playerId: newPlayer.userId,
-        playerName: newPlayer.displayName,
-        eventStatus: event.status,
-        eventClassId: event.classId,
-        playerLevel: newPlayer.level,
-        playerPP: newPlayer.powerPoints
-      });
 
       if (!isHostOfEvent && !canUserJoinLiveEvent(userClassrooms, event)) {
         alert('You are not invited to this live event.');
         return;
       }
+
+      // First-time non-host join enters the Pre-Event Preparation screen when enabled
+      // without registering the player as an active participant yet.
+      const isAlreadyInSession = isUserInEvent(event);
+      const hasPreviouslyJoined = isAlreadyInSession
+        ? true
+        : await hasUserPreviouslyJoinedSession(event.id, currentUser.uid, event.players);
+      const prepConfig = normalizePreEventPrepConfig(
+        event.preEventPrepConfig,
+        event.liveEventMode
+      );
+      if (
+        shouldShowPreEventPrepForEvent(prepConfig, {
+          isHost: isHostOfEvent,
+          isAlreadyInSession,
+          hasPreviouslyJoined,
+        })
+      ) {
+        navigate(`/live-events/${event.id}/prepare?mode=${participationMode}`);
+        return;
+      }
+
+      const newPlayer = await buildAuthoritativeSessionPlayer({
+        userId: currentUser.uid,
+        session: event,
+        userClassrooms,
+        fallbackDisplayName: currentUser.displayName,
+        fallbackPhotoURL: currentUser.photoURL,
+        participationMode,
+      });
 
       const result = await joinSession(event.id, newPlayer, { participationMode });
 

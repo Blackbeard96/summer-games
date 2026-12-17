@@ -162,6 +162,20 @@ const CivicEconomyAdmin: React.FC<{ students: StudentLite[] }> = ({ students }) 
     [students]
   );
 
+  const roleRoster = useMemo(() => {
+    const sorted = [...roles].sort((a, b) =>
+      (a.studentName || a.studentId).localeCompare(b.studentName || b.studentId)
+    );
+    const active = sorted.filter((r) => r.active !== false);
+    const weeklyPp = active
+      .filter((r) => r.payFrequency === 'weekly')
+      .reduce((sum, r) => sum + Math.max(0, Math.floor(r.payRatePp || 0)), 0);
+    const dailyPp = active
+      .filter((r) => r.payFrequency === 'daily')
+      .reduce((sum, r) => sum + Math.max(0, Math.floor(r.payRatePp || 0)), 0);
+    return { sorted, activeCount: active.length, weeklyPp, dailyPp, inactiveCount: sorted.length - active.length };
+  }, [roles]);
+
   const statusStyle = (s: string): React.CSSProperties => {
     const map: Record<string, { bg: string; fg: string }> = {
       paid: { bg: '#dcfce7', fg: '#166534' },
@@ -424,7 +438,13 @@ const CivicEconomyAdmin: React.FC<{ students: StudentLite[] }> = ({ students }) 
                   } else if (r.skipped) {
                     setMsg('Tax run skipped (automatic deduction is off and run was not forced).');
                   } else {
-                    setMsg(`Tax run: processed ${r.processed}, paid ${r.paid}, defaulted ${r.defaulted} (week ${r.weekId})`);
+                    setMsg(
+                      `Tax run: processed ${r.processed}, paid ${r.paid}, defaulted ${r.defaulted} (week ${r.weekId}). Open the Ledger tab to see each player and remaining PP.`
+                    );
+                    setLedgerWeek(r.weekId);
+                    const rows = await listTaxLedgerForWeek(r.weekId);
+                    setLedgerRows(rows);
+                    setTab('ledger');
                   }
                   await load();
                 }}
@@ -446,6 +466,123 @@ const CivicEconomyAdmin: React.FC<{ students: StudentLite[] }> = ({ students }) 
 
       {tab === 'roles' && (
         <>
+          <SectionCard
+            title="Players with roles"
+            subtitle="Everyone assigned a civic role and what they are paid. Active roles are included when you run payroll."
+          >
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '0.75rem 1.25rem',
+                marginBottom: roleRoster.sorted.length ? '1rem' : 0,
+                fontSize: '0.8125rem',
+                color: '#334155',
+              }}
+            >
+              <span>
+                <strong style={{ color: '#0f172a' }}>{roleRoster.activeCount}</strong> active player
+                {roleRoster.activeCount === 1 ? '' : 's'}
+              </span>
+              <span>
+                Weekly payroll: <strong style={{ color: '#0f172a' }}>{roleRoster.weeklyPp} PP</strong>
+              </span>
+              <span>
+                Daily payroll: <strong style={{ color: '#0f172a' }}>{roleRoster.dailyPp} PP</strong>
+              </span>
+              {roleRoster.inactiveCount > 0 ? (
+                <span style={{ color: '#64748b' }}>{roleRoster.inactiveCount} inactive</span>
+              ) : null}
+            </div>
+            {roleRoster.sorted.length === 0 ? (
+              <p style={{ margin: 0, color: '#64748b', fontSize: '0.9rem' }}>
+                No players with roles yet. Add an assignment below.
+              </p>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    fontSize: '0.8125rem',
+                    color: '#0f172a',
+                  }}
+                >
+                  <thead>
+                    <tr style={{ borderBottom: '2px solid #e2e8f0', textAlign: 'left', color: '#64748b' }}>
+                      <th style={{ padding: '0.5rem 0.65rem' }}>Player</th>
+                      <th style={{ padding: '0.5rem 0.65rem' }}>Role</th>
+                      <th style={{ padding: '0.5rem 0.65rem' }}>Pay rate</th>
+                      <th style={{ padding: '0.5rem 0.65rem' }}>Paid</th>
+                      <th style={{ padding: '0.5rem 0.65rem' }}>Tax discount</th>
+                      <th style={{ padding: '0.5rem 0.65rem' }}>Status</th>
+                      <th style={{ padding: '0.5rem 0.65rem' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {roleRoster.sorted.map((r) => (
+                      <tr
+                        key={r.id}
+                        style={{
+                          borderBottom: '1px solid #f1f5f9',
+                          opacity: r.active === false ? 0.55 : 1,
+                        }}
+                      >
+                        <td style={{ padding: '0.65rem', fontWeight: 700, color: '#0f172a' }}>
+                          {r.studentName || r.studentId}
+                        </td>
+                        <td style={{ padding: '0.65rem', color: '#0f172a' }}>{ROLE_LABELS[r.roleType]}</td>
+                        <td style={{ padding: '0.65rem', fontWeight: 700, color: '#0f172a' }}>
+                          {r.payRatePp} PP
+                        </td>
+                        <td style={{ padding: '0.65rem', color: '#0f172a', textTransform: 'capitalize' }}>
+                          {r.payFrequency}
+                        </td>
+                        <td style={{ padding: '0.65rem', color: '#0f172a' }}>{r.taxDiscountPercent}%</td>
+                        <td style={{ padding: '0.65rem' }}>
+                          <span style={statusStyle(r.active === false ? 'unpaid' : 'paid')}>
+                            {r.active === false ? 'Inactive' : 'Active'}
+                          </span>
+                        </td>
+                        <td style={{ padding: '0.65rem' }}>
+                          <button
+                            type="button"
+                            onClick={() => setNewRole({ ...r })}
+                            style={{
+                              ...btnBase,
+                              padding: '0.35rem 0.65rem',
+                              fontSize: '0.75rem',
+                              background: '#fff',
+                              color: '#0f172a',
+                              border: '1px solid #cbd5e1',
+                              marginRight: '0.35rem',
+                            }}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void deleteRoleAssignment(r.id).then(load)}
+                            style={{
+                              ...btnBase,
+                              padding: '0.35rem 0.65rem',
+                              fontSize: '0.75rem',
+                              background: '#fef2f2',
+                              color: '#b91c1c',
+                              border: '1px solid #fecaca',
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SectionCard>
+
           <SectionCard title="Add or edit assignment" subtitle="Pick a student, role, pay, and tax discount. Use Edit on a row to update an existing assignment.">
             <FieldGrid>
               <Field label="Role">
@@ -581,61 +718,14 @@ const CivicEconomyAdmin: React.FC<{ students: StudentLite[] }> = ({ students }) 
               </button>
             </div>
           </SectionCard>
-
-          <SectionCard title="Current assignments" subtitle={`${roles.length} row(s)`}>
-            {roles.length === 0 ? (
-              <p style={{ margin: 0, color: '#64748b', fontSize: '0.9rem' }}>No roles yet. Add one above.</p>
-            ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }}>
-                  <thead>
-                    <tr style={{ borderBottom: '2px solid #e2e8f0', textAlign: 'left', color: '#64748b' }}>
-                      <th style={{ padding: '0.5rem 0.65rem' }}>Role</th>
-                      <th style={{ padding: '0.5rem 0.65rem' }}>Student</th>
-                      <th style={{ padding: '0.5rem 0.65rem' }}>Pay</th>
-                      <th style={{ padding: '0.5rem 0.65rem' }}>Freq</th>
-                      <th style={{ padding: '0.5rem 0.65rem' }}>Discount</th>
-                      <th style={{ padding: '0.5rem 0.65rem' }}>Active</th>
-                      <th style={{ padding: '0.5rem 0.65rem' }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {roles.map((r) => (
-                      <tr key={r.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                        <td style={{ padding: '0.6rem 0.65rem', fontWeight: 600, color: '#0f172a' }}>{ROLE_LABELS[r.roleType]}</td>
-                        <td style={{ padding: '0.6rem 0.65rem', color: '#475569' }}>{r.studentName || r.studentId}</td>
-                        <td style={{ padding: '0.6rem 0.65rem' }}>{r.payRatePp} PP</td>
-                        <td style={{ padding: '0.6rem 0.65rem', textTransform: 'capitalize' }}>{r.payFrequency}</td>
-                        <td style={{ padding: '0.6rem 0.65rem' }}>{r.taxDiscountPercent}%</td>
-                        <td style={{ padding: '0.6rem 0.65rem' }}>{r.active ? 'Yes' : 'No'}</td>
-                        <td style={{ padding: '0.6rem 0.65rem' }}>
-                          <button
-                            type="button"
-                            onClick={() => setNewRole({ ...r })}
-                            style={{ ...btnBase, padding: '0.35rem 0.65rem', fontSize: '0.75rem', background: '#fff', border: '1px solid #cbd5e1', marginRight: '0.35rem' }}
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void deleteRoleAssignment(r.id).then(load)}
-                            style={{ ...btnBase, padding: '0.35rem 0.65rem', fontSize: '0.75rem', background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' }}
-                          >
-                            Delete
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </SectionCard>
         </>
       )}
 
       {tab === 'ledger' && (
-        <SectionCard title="Tax ledger" subtitle="ISO week start id (Monday-based) — matches internal weekId.">
+        <SectionCard
+          title="Tax ledger"
+          subtitle="One row per student for the tax run week — includes amount collected and remaining PP totals."
+        >
           <div style={{ marginBottom: '1rem', maxWidth: '280px' }}>
             <span style={labelStyle}>Week id</span>
             <input value={ledgerWeek} onChange={(e) => setLedgerWeek(e.target.value)} style={inputStyle} placeholder="YYYY-MM-DD" />
@@ -644,26 +734,34 @@ const CivicEconomyAdmin: React.FC<{ students: StudentLite[] }> = ({ students }) 
             <p style={{ margin: 0, color: '#64748b', fontSize: '0.9rem' }}>No ledger rows for this week.</p>
           ) : (
             <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem', color: '#0f172a' }}>
                 <thead>
                   <tr style={{ borderBottom: '2px solid #e2e8f0', textAlign: 'left', color: '#64748b' }}>
                     <th style={{ padding: '0.5rem 0.65rem' }}>Student</th>
-                    <th style={{ padding: '0.5rem 0.65rem' }}>Final tax</th>
+                    <th style={{ padding: '0.5rem 0.65rem' }}>Tax owed</th>
+                    <th style={{ padding: '0.5rem 0.65rem' }}>Collected</th>
+                    <th style={{ padding: '0.5rem 0.65rem' }}>PP before</th>
+                    <th style={{ padding: '0.5rem 0.65rem' }}>Remaining PP</th>
                     <th style={{ padding: '0.5rem 0.65rem' }}>Status</th>
-                    <th style={{ padding: '0.5rem 0.65rem' }}>PP after</th>
                     <th style={{ padding: '0.5rem 0.65rem' }}>Discount %</th>
                   </tr>
                 </thead>
                 <tbody>
                   {ledgerRows.map((row) => (
                     <tr key={row.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: '0.6rem 0.65rem', fontWeight: 600 }}>{row.studentName}</td>
-                      <td style={{ padding: '0.6rem 0.65rem' }}>{row.finalTaxOwed} PP</td>
+                      <td style={{ padding: '0.6rem 0.65rem', fontWeight: 700, color: '#0f172a' }}>{row.studentName}</td>
+                      <td style={{ padding: '0.6rem 0.65rem', color: '#0f172a' }}>{row.finalTaxOwed} PP</td>
+                      <td style={{ padding: '0.6rem 0.65rem', color: '#0f172a' }}>
+                        {typeof row.amountCollected === 'number' ? `${row.amountCollected} PP` : '—'}
+                      </td>
+                      <td style={{ padding: '0.6rem 0.65rem', color: '#0f172a' }}>{row.ppBalanceBefore} PP</td>
+                      <td style={{ padding: '0.6rem 0.65rem', fontWeight: 700, color: '#0f172a' }}>
+                        {row.ppBalanceAfter} PP
+                      </td>
                       <td style={{ padding: '0.6rem 0.65rem' }}>
                         <span style={statusStyle(row.status)}>{row.status}</span>
                       </td>
-                      <td style={{ padding: '0.6rem 0.65rem' }}>{row.ppBalanceAfter}</td>
-                      <td style={{ padding: '0.6rem 0.65rem' }}>{row.roleDiscount}%</td>
+                      <td style={{ padding: '0.6rem 0.65rem', color: '#0f172a' }}>{row.roleDiscount}%</td>
                     </tr>
                   ))}
                 </tbody>
@@ -679,7 +777,7 @@ const CivicEconomyAdmin: React.FC<{ students: StudentLite[] }> = ({ students }) 
             <p style={{ margin: 0, color: '#64748b', fontSize: '0.9rem' }}>No active defaults or bounties.</p>
           ) : (
             <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem', color: '#0f172a' }}>
                 <thead>
                   <tr style={{ borderBottom: '2px solid #e2e8f0', textAlign: 'left', color: '#64748b' }}>
                     <th style={{ padding: '0.5rem 0.65rem' }}>Student</th>
@@ -690,7 +788,7 @@ const CivicEconomyAdmin: React.FC<{ students: StudentLite[] }> = ({ students }) 
                 <tbody>
                   {defaults.map((p) => (
                     <tr key={p.studentId} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: '0.6rem 0.65rem', fontWeight: 600 }}>{p.displayName || p.studentId}</td>
+                      <td style={{ padding: '0.6rem 0.65rem', fontWeight: 700, color: '#0f172a' }}>{p.displayName || p.studentId}</td>
                       <td style={{ padding: '0.6rem 0.65rem' }}>
                         <span style={statusStyle(p.taxStatus)}>{p.taxStatus}</span>
                         {p.activeBounty ? (
